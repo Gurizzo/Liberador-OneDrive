@@ -1,0 +1,11 @@
+bin/
+obj/
+dist/
+release/
+*.user
+*.suo
+.vs/
+.vscode/
+.idea/
+.claude/
+*.log

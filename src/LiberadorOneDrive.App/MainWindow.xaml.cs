@@ -1,0 +1,506 @@
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Threading;
+using LiberadorOneDrive.Core;
+using Microsoft.Win32;
+
+namespace LiberadorOneDrive.App;
+
+public partial class MainWindow : Window
+{
+    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(3) };
+    private readonly bool _isAdmin = ServiceManager.IsAdministrator();
+    private bool _loading = true;
+    private bool _dirty;
+    private bool _busy;
+    private ServiceState _state = ServiceState.Desconocido;
+    private string _lastLogText = "";
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        SourceInitialized += (_, _) => UseDarkTitleBar();
+
+        LoadIntoUi(SettingsStore.Load());
+        AccountBox.Text = @".\" + Environment.UserName;
+        _loading = false;
+        SetDirty(false);
+        UpdatePreview();
+
+        if (DemoMode.Enabled)
+        {
+            Title += " · Modo demo";
+            ShowFooter("Modo demostración: archivos de ejemplo y servicio simulado. No se toca nada real.");
+        }
+        else if (!_isAdmin)
+            ShowFooter("Ejecuta la aplicación como administrador para guardar la configuración y controlar el servicio.", warn: true);
+        else
+            ShowFooter("Configuración cargada desde " + AppPaths.SettingsFile);
+
+        _timer.Tick += (_, _) => RefreshStatus();
+        _timer.Start();
+        RefreshStatus();
+        _ = ScanAsync(silent: true);
+    }
+
+    // ───────────────────────── Configuración ↔ UI ─────────────────────────
+
+    private void LoadIntoUi(Settings s)
+    {
+        VideosSourceBox.Text = s.VideosSource;
+        ImagesSourceBox.Text = s.ImagesSource;
+        DestinationBox.Text = s.Destination;
+        VideosFolderBox.Text = s.VideosFolderName;
+        ImagesFolderBox.Text = s.ImagesFolderName;
+        MoveVideosCheck.IsChecked = s.MoveVideos;
+        MoveImagesCheck.IsChecked = s.MoveImages;
+        IntervalBox.Text = s.IntervalValue.ToString();
+        (s.IntervalUnit switch
+        {
+            IntervalUnit.Horas => UnitHours,
+            IntervalUnit.Dias => UnitDays,
+            _ => UnitMinutes,
+        }).IsChecked = true;
+        MinAgeBox.Text = s.MinFileAgeMinutes.ToString();
+        (s.Conflict switch
+        {
+            ConflictPolicy.Sobrescribir => ConflictOverwrite,
+            ConflictPolicy.Omitir => ConflictSkip,
+            _ => ConflictRename,
+        }).IsChecked = true;
+        SubfoldersCheck.IsChecked = s.IncludeSubfolders;
+        ByMonthCheck.IsChecked = s.OrganizeByMonth;
+        DeleteEmptyCheck.IsChecked = s.DeleteEmptyFolders;
+        KeepDownloadedCheck.IsChecked = s.KeepSourcesDownloaded;
+    }
+
+    private Settings ReadFromUi() => new()
+    {
+        VideosSource = VideosSourceBox.Text.Trim(),
+        ImagesSource = ImagesSourceBox.Text.Trim(),
+        Destination = DestinationBox.Text.Trim(),
+        VideosFolderName = VideosFolderBox.Text.Trim(),
+        ImagesFolderName = ImagesFolderBox.Text.Trim(),
+        MoveVideos = MoveVideosCheck.IsChecked == true,
+        MoveImages = MoveImagesCheck.IsChecked == true,
+        IntervalValue = int.TryParse(IntervalBox.Text, out var iv) ? iv : 0,
+        IntervalUnit = UnitHours.IsChecked == true ? IntervalUnit.Horas
+                     : UnitDays.IsChecked == true ? IntervalUnit.Dias
+                     : IntervalUnit.Minutos,
+        MinFileAgeMinutes = int.TryParse(MinAgeBox.Text, out var age) ? age : -1,
+        Conflict = ConflictOverwrite.IsChecked == true ? ConflictPolicy.Sobrescribir
+                 : ConflictSkip.IsChecked == true ? ConflictPolicy.Omitir
+                 : ConflictPolicy.Renombrar,
+        IncludeSubfolders = SubfoldersCheck.IsChecked == true,
+        OrganizeByMonth = ByMonthCheck.IsChecked == true,
+        DeleteEmptyFolders = DeleteEmptyCheck.IsChecked == true,
+        KeepSourcesDownloaded = KeepDownloadedCheck.IsChecked == true,
+    };
+
+    private Settings? ReadValidated()
+    {
+        var s = ReadFromUi();
+        var errors = s.Validate();
+        if (errors.Count == 0) return s;
+        MessageBox.Show(this, "Revisa la configuración:\n\n• " + string.Join("\n• ", errors),
+            "Configuración no válida", MessageBoxButton.OK, MessageBoxImage.Warning);
+        return null;
+    }
+
+    private bool TrySave(out Settings? saved)
+    {
+        saved = ReadValidated();
+        if (saved is null) return false;
+        try
+        {
+            if (_isAdmin) ServiceManager.EnsureDataDirAccess();
+            SettingsStore.Save(saved);
+            Log.Info("Configuración guardada.");
+            SetDirty(false);
+            RequestDownloads(saved);
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            ShowError("No hay permisos para guardar en " + AppPaths.DataDir + ". Abre la aplicación como administrador.");
+        }
+        catch (Exception ex)
+        {
+            ShowError("No se pudo guardar la configuración: " + ex.Message);
+        }
+        saved = null;
+        return false;
+    }
+
+    /// <summary>
+    /// Pide a OneDrive (desde tu sesión) que descargue lo que está "solo en línea" en las carpetas de origen.
+    /// El servicio lo repite en cada ciclo para los archivos nuevos.
+    /// </summary>
+    private void RequestDownloads(Settings s)
+    {
+        if (!s.KeepSourcesDownloaded) return;
+        _ = Task.Run(() =>
+        {
+            foreach (var (_, source, _) in FileMover.Jobs(s))
+                FileMover.KeepDownloaded(source, s.IncludeSubfolders);
+        });
+    }
+
+    // ───────────────────────── Eventos de configuración ─────────────────────────
+
+    private void AnyChanged(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        SetDirty(true);
+        UpdatePreview();
+    }
+
+    private void UpdatePreview()
+    {
+        if (VideosPreview is null) return;
+        var dest = DestinationBox.Text.Trim();
+        string Combine(string sub)
+        {
+            try { return Path.Combine(dest, sub.Trim()); }
+            catch { return "(ruta no válida)"; }
+        }
+        var month = ByMonthCheck.IsChecked == true ? @"\AAAA-MM" : "";
+        VideosPreview.Text = MoveVideosCheck.IsChecked == true ? Combine(VideosFolderBox.Text) + month : "(desactivado)";
+        ImagesPreview.Text = MoveImagesCheck.IsChecked == true ? Combine(ImagesFolderBox.Text) + month : "(desactivado)";
+    }
+
+    private void Browse_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { CommandParameter: string boxName } || FindName(boxName) is not TextBox box) return;
+        var dialog = new OpenFolderDialog { Title = "Selecciona una carpeta" };
+        if (Directory.Exists(box.Text)) dialog.InitialDirectory = box.Text;
+        if (dialog.ShowDialog(this) == true) box.Text = dialog.FolderName;
+    }
+
+    private void Preset_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Content: string text }) return;
+        var m = Regex.Match(text, @"(\d+)\s*(\w+)");
+        if (!m.Success) return;
+        IntervalBox.Text = m.Groups[1].Value;
+        var unit = m.Groups[2].Value.ToLowerInvariant();
+        (unit.StartsWith("h") ? UnitHours : unit.StartsWith("d") ? UnitDays : UnitMinutes).IsChecked = true;
+    }
+
+    private void Digits_PreviewTextInput(object sender, TextCompositionEventArgs e) =>
+        e.Handled = !e.Text.All(char.IsDigit);
+
+    private void SetDirty(bool dirty)
+    {
+        _dirty = dirty;
+        DirtyDot.Visibility = dirty ? Visibility.Visible : Visibility.Collapsed;
+        if (dirty) ShowFooter("Hay cambios sin guardar. El servicio usa la última configuración guardada.", warn: true);
+    }
+
+    // ───────────────────────── Acciones ─────────────────────────
+
+    private void Save_Click(object sender, RoutedEventArgs e)
+    {
+        if (!TrySave(out _)) return;
+        ShowFooter(_state == ServiceState.EnEjecucion
+            ? "✓ Configuración guardada. El servicio la aplicará en unos segundos."
+            : "✓ Configuración guardada.");
+    }
+
+    private async void RunNow_Click(object sender, RoutedEventArgs e)
+    {
+        if (_dirty && !TrySave(out _)) return;
+
+        if (_state == ServiceState.EnEjecucion && !DemoMode.Enabled)
+        {
+            try
+            {
+                File.WriteAllText(AppPaths.RunNowFlag, DateTime.Now.ToString("O"));
+                ShowFooter("Se pidió al servicio que ejecute un ciclo ahora. Mira la actividad a la derecha.");
+            }
+            catch (Exception ex)
+            {
+                ShowError("No se pudo avisar al servicio: " + ex.Message);
+            }
+            return;
+        }
+
+        var s = ReadValidated();
+        if (s is null) return;
+        await RunBusy("Moviendo archivos…", async () =>
+        {
+            var result = await Task.Run(() => FileMover.Run(s));
+            if (DemoMode.Enabled) DemoMode.RecordRun(result, s);
+            ShowFooter("Ejecución manual terminada: " + result, warn: result.Errors > 0);
+        });
+        _ = ScanAsync(silent: true);
+    }
+
+    private void Scan_Click(object sender, RoutedEventArgs e) => _ = ScanAsync(silent: false);
+
+    private async Task ScanAsync(bool silent)
+    {
+        var s = ReadFromUi();
+        if (!silent) { ScanButton.IsEnabled = false; ScanButton.Content = "Analizando…"; }
+        try
+        {
+            var scans = await Task.Run(() => FileMover.Scan(s));
+            VideosInfo.Text = "";
+            ImagesInfo.Text = "";
+            foreach (var scan in scans)
+            {
+                var text = !scan.Exists ? "⚠ la carpeta no existe"
+                    : scan.Files == 0 ? "vacía"
+                    : $"{scan.Files} archivos · {PathUtil.FormatBytes(scan.Bytes)}" +
+                      (scan.CloudOnly > 0 ? $" · {scan.CloudOnly} aún solo en la nube" : " · todo descargado");
+                if (scan.Label == "vídeos") VideosInfo.Text = text; else ImagesInfo.Text = text;
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!silent) ShowError("No se pudieron analizar las carpetas: " + ex.Message);
+        }
+        finally
+        {
+            ScanButton.IsEnabled = true;
+            ScanButton.Content = "Analizar carpetas";
+        }
+    }
+
+    private async void Install_Click(object sender, RoutedEventArgs e)
+    {
+        if (!TrySave(out _)) return;
+
+        string? account = null, password = null;
+        if (UseAccountCheck.IsChecked == true)
+        {
+            account = AccountBox.Text.Trim();
+            password = PasswordBox.Password;
+            if (account.Length == 0 || password.Length == 0)
+            {
+                ShowError("Escribe el usuario y la contraseña, o desactiva «Usar otra cuenta con contraseña» para instalar con la cuenta del sistema.");
+                return;
+            }
+        }
+
+        await RunBusy("Instalando servicio…", async () =>
+        {
+            await Task.Run(() =>
+            {
+                ServiceManager.Install(account, password);
+                ServiceManager.Start();
+            });
+            PasswordBox.Clear();
+            ShowFooter("✓ Servicio instalado e iniciado. Se ejecutará automáticamente al arrancar Windows.");
+        });
+    }
+
+    private async void TestCredentials_Click(object sender, RoutedEventArgs e)
+    {
+        var account = AccountBox.Text.Trim();
+        var password = PasswordBox.Password;
+        if (account.Length == 0 || password.Length == 0)
+        {
+            SetCredentialsResult("Escribe usuario y contraseña.", ok: false);
+            return;
+        }
+
+        TestCredentialsButton.IsEnabled = false;
+        SetCredentialsResult("Comprobando…", ok: null);
+        try
+        {
+            await Task.Run(() => ServiceManager.TestCredentials(account, password));
+            SetCredentialsResult("✓ Contraseña correcta", ok: true);
+        }
+        catch (Exception ex)
+        {
+            SetCredentialsResult("✗ Contraseña no válida", ok: false);
+            ShowError(ex.Message);
+        }
+        finally
+        {
+            TestCredentialsButton.IsEnabled = _isAdmin;
+        }
+    }
+
+    private void Password_Changed(object sender, RoutedEventArgs e) => SetCredentialsResult("", ok: null);
+
+    private void SetCredentialsResult(string text, bool? ok)
+    {
+        CredentialsResult.Text = text;
+        CredentialsResult.Foreground = (Brush)FindResource(ok switch { true => "Accent", false => "Danger", _ => "Muted" });
+        CredentialsResult.ToolTip = string.IsNullOrEmpty(text) ? null : text;
+    }
+
+    private async void Uninstall_Click(object sender, RoutedEventArgs e)
+    {
+        if (MessageBox.Show(this, "¿Desinstalar el servicio? Los archivos ya movidos no se tocan.",
+                "Desinstalar servicio", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        await RunBusy("Desinstalando servicio…", async () =>
+        {
+            await Task.Run(ServiceManager.Uninstall);
+            ShowFooter("Servicio desinstalado.");
+        });
+    }
+
+    private async void Start_Click(object sender, RoutedEventArgs e)
+    {
+        if (_dirty && !TrySave(out _)) return;
+        await RunBusy("Iniciando servicio…", async () =>
+        {
+            await Task.Run(ServiceManager.Start);
+            ShowFooter("✓ Servicio iniciado.");
+        });
+    }
+
+    private async void Stop_Click(object sender, RoutedEventArgs e) =>
+        await RunBusy("Deteniendo servicio…", async () =>
+        {
+            await Task.Run(ServiceManager.Stop);
+            ShowFooter("Servicio detenido. No se moverán archivos hasta que lo vuelvas a iniciar.");
+        });
+
+    private void OpenLogs_Click(object sender, RoutedEventArgs e)
+    {
+        Directory.CreateDirectory(AppPaths.LogDir);
+        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{AppPaths.LogDir}\"") { UseShellExecute = true });
+    }
+
+    private async Task RunBusy(string message, Func<Task> action)
+    {
+        _busy = true;
+        ShowFooter(message);
+        UpdateButtons();
+        try
+        {
+            await action();
+        }
+        catch (Exception ex)
+        {
+            Log.Error(message.TrimEnd('…') + ": " + ex.Message);
+            ShowError(ex.Message);
+        }
+        finally
+        {
+            _busy = false;
+            RefreshStatus();
+        }
+    }
+
+    // ───────────────────────── Estado ─────────────────────────
+
+    private void RefreshStatus()
+    {
+        _state = ServiceManager.GetState();
+        var (text, brush) = _state switch
+        {
+            ServiceState.EnEjecucion => ("Servicio en ejecución", (Brush)FindResource("Accent")),
+            ServiceState.Detenido => ("Servicio detenido", (Brush)FindResource("Warn")),
+            ServiceState.Iniciando => ("Iniciando…", (Brush)FindResource("Warn")),
+            ServiceState.Deteniendo => ("Deteniendo…", (Brush)FindResource("Warn")),
+            ServiceState.NoInstalado => ("Servicio no instalado", (Brush)FindResource("Muted")),
+            _ => ("Estado desconocido", (Brush)FindResource("Danger")),
+        };
+        StatusPillText.Text = text;
+        StatusDot.Fill = brush;
+
+        var account = ServiceManager.GetAccount();
+        AccountText.Text = _state == ServiceState.NoInstalado ? "—" : account ?? "—";
+
+        var st = StatusStore.Load();
+        LastRunText.Text = st.LastRunUtc is { } lr ? Relative(lr.ToLocalTime()) : "—";
+        NextRunText.Text = _state == ServiceState.EnEjecucion && st.NextRunUtc is { } nr ? Relative(nr.ToLocalTime()) : "—";
+        LastResultText.Text = st.LastRunUtc is null ? "—"
+            : $"{st.LastMovedCount} archivos · {PathUtil.FormatBytes(st.LastMovedBytes)}" + (st.LastErrorCount > 0 ? $" · {st.LastErrorCount} errores" : "");
+        LastResultText.ToolTip = st.LastMessage;
+        TotalText.Text = st.TotalMovedCount > 0 ? $"{PathUtil.FormatBytes(st.TotalMovedBytes)} ({st.TotalMovedCount} archivos)" : "—";
+
+        InstallPanel.Visibility = _state == ServiceState.NoInstalado ? Visibility.Visible : Visibility.Collapsed;
+        UpdateButtons();
+        RefreshLog();
+    }
+
+    private void UpdateButtons()
+    {
+        var canControl = _isAdmin && !_busy;
+        InstallButton.IsEnabled = canControl && _state == ServiceState.NoInstalado;
+        TestCredentialsButton.IsEnabled = canControl;
+        UninstallButton.IsEnabled = canControl && _state != ServiceState.NoInstalado;
+        StartButton.IsEnabled = canControl && _state == ServiceState.Detenido;
+        StopButton.IsEnabled = canControl && _state == ServiceState.EnEjecucion;
+        SaveButton.IsEnabled = !_busy;
+        RunNowButton.IsEnabled = !_busy;
+    }
+
+    private void RefreshLog()
+    {
+        var text = string.Join(Environment.NewLine, Log.Tail(300));
+        if (text == _lastLogText) return;
+        _lastLogText = text;
+        LogBox.Text = text;
+        LogBox.ScrollToEnd();
+    }
+
+    private static string Relative(DateTime local)
+    {
+        var diff = local - DateTime.Now;
+        var abs = diff.Duration();
+        string span = abs.TotalSeconds < 60 ? "unos segundos"
+            : abs.TotalMinutes < 60 ? $"{(int)abs.TotalMinutes} min"
+            : abs.TotalHours < 48 ? $"{(int)abs.TotalHours} h {abs.Minutes} min"
+            : $"{(int)abs.TotalDays} días";
+        var rel = diff.TotalSeconds >= 0 ? $"en {span}" : $"hace {span}";
+        return $"{local:dd/MM HH:mm} ({rel})";
+    }
+
+    private void ShowFooter(string message, bool warn = false)
+    {
+        FooterText.Text = message;
+        FooterText.Foreground = (Brush)FindResource(warn ? "Warn" : "Muted");
+    }
+
+    private void ShowError(string message)
+    {
+        ShowFooter(message, warn: true);
+        MessageBox.Show(this, message, "Liberador OneDrive", MessageBoxButton.OK, MessageBoxImage.Error);
+    }
+
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        if (_dirty && MessageBox.Show(this, "Hay cambios sin guardar. ¿Salir de todas formas?", "Liberador OneDrive",
+                MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+        {
+            e.Cancel = true;
+            return;
+        }
+        _timer.Stop();
+        base.OnClosing(e);
+    }
+
+    // Barra de título oscura (Windows 10 20H1+ / Windows 11).
+    private void UseDarkTitleBar()
+    {
+        try
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            var on = 1;
+            DwmSetWindowAttribute(hwnd, 20, ref on, sizeof(int));
+            var caption = 0x0014100E; // COLORREF (BGR) de #0E1014
+            DwmSetWindowAttribute(hwnd, 35, ref caption, sizeof(int));
+        }
+        catch
+        {
+            // Versiones antiguas de Windows: se ignora.
+        }
+    }
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+}
