@@ -26,5 +26,8 @@ dotnet publish (Join-Path $PSScriptRoot 'src\LiberadorOneDrive.Service\Liberador
     -c Release -r win-x64 --self-contained $sc -o (Join-Path $Output 'servicio')
 if ($LASTEXITCODE -ne 0) { throw 'Falló la publicación del servicio' }
 
+# Avisos de terceros (licencias MIT de .NET y WPF), coherentes con la ventana «Acerca de».
+Copy-Item (Join-Path $PSScriptRoot 'THIRD-PARTY-NOTICES.txt') $Output -Force
+
 Write-Host ''
 Write-Host "Listo. Abre: $Output\LiberadorOneDrive.exe" -ForegroundColor Green

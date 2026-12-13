@@ -18,6 +18,7 @@
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
@@ -39,17 +40,52 @@
                            Style="{StaticResource Hint}" FontSize="13"/>
             </StackPanel>
 
-            <Border x:Name="StatusPill" Grid.Column="2" CornerRadius="16" Padding="14,7" VerticalAlignment="Center"
-                    Background="{StaticResource Surface2}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
-                <StackPanel Orientation="Horizontal">
-                    <Ellipse x:Name="StatusDot" Width="9" Height="9" Fill="{StaticResource Muted}" VerticalAlignment="Center"/>
-                    <TextBlock x:Name="StatusPillText" Text="Comprobando servicio…" Margin="8,0,0,0" FontSize="13" FontWeight="SemiBold"/>
-                </StackPanel>
-            </Border>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="BotonAcercaDe" Style="{StaticResource Chip}" Height="34" Margin="0,0,10,0"
+                        ToolTip="Versión, autor, enlaces y créditos" Click="AcercaDe_Click"
+                        AutomationProperties.Name="Acerca de">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE946;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14"
+                                   VerticalAlignment="Center"/>
+                        <TextBlock Text="Acerca de" Margin="8,0,0,0" FontSize="13" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+                <Border x:Name="StatusPill" CornerRadius="16" Padding="14,7" VerticalAlignment="Center"
+                        Background="{StaticResource Surface2}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
+                    <StackPanel Orientation="Horizontal">
+                        <Ellipse x:Name="StatusDot" Width="9" Height="9" Fill="{StaticResource Muted}" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="StatusPillText" Text="Comprobando servicio…" Margin="8,0,0,0" FontSize="13" FontWeight="SemiBold"/>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
         </Grid>
 
+        <!-- ===== Aviso de versión nueva: no bloquea y solo aparece si hay un Release más nuevo ===== -->
+        <Border x:Name="AvisoVersion" Grid.Row="1" Margin="28,0,28,12" Padding="16,8" CornerRadius="14"
+                Background="{StaticResource AccentSoft}" BorderBrush="#402FBF5B" BorderThickness="1" Visibility="Collapsed">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="&#xE896;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="20"
+                           Foreground="{StaticResource Accent}" VerticalAlignment="Center"/>
+                <StackPanel Grid.Column="1" Margin="14,0" VerticalAlignment="Center">
+                    <TextBlock x:Name="TituloVersion" FontWeight="SemiBold" FontSize="13.5" TextWrapping="Wrap"
+                               AutomationProperties.LiveSetting="Polite"/>
+                    <TextBlock x:Name="DetalleVersion" Style="{StaticResource Hint}" Margin="0,2,0,0"/>
+                </StackPanel>
+                <Button x:Name="BotonDescargarVersion" Grid.Column="2" Content="Descargar" Style="{StaticResource Primary}"
+                        ToolTip="Abre la página de la versión en el navegador" Click="DescargarVersion_Click"/>
+                <Button x:Name="BotonAhoraNo" Grid.Column="3" Content="Ahora no" Margin="8,0,0,0"
+                        ToolTip="No volver a avisar de esta versión" Click="AhoraNo_Click"/>
+            </Grid>
+        </Border>
+
         <!-- ===== Contenido ===== -->
-        <Grid Grid.Row="1" Margin="28,0,28,0">
+        <Grid Grid.Row="2" Margin="28,0,28,0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="18"/>
@@ -311,7 +347,7 @@
         </Grid>
 
         <!-- ===== Pie ===== -->
-        <Border Grid.Row="2" Background="{StaticResource Surface}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0"
+        <Border Grid.Row="3" Background="{StaticResource Surface}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0"
                 Padding="28,14">
             <Grid>
                 <Grid.ColumnDefinitions>

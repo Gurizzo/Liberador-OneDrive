@@ -20,12 +20,18 @@ public static class AppPaths
         Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
         "LiberadorOneDrive");
 
+    /// <summary>Datos propios de cada usuario de Windows, que el servicio no necesita (aviso de versión nueva).</summary>
+    public static string CarpetaUsuario { get; private set; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "LiberadorOneDrive");
+
     /// <summary>Cambia la carpeta de datos (lo usa el modo demo para no tocar la configuración real).</summary>
-    public static void UseDataDir(string dir) => DataDir = dir;
+    public static void UseDataDir(string dir) => DataDir = CarpetaUsuario = dir;
 
     public static string SettingsFile => Path.Combine(DataDir, "settings.json");
     public static string StatusFile => Path.Combine(DataDir, "status.json");
     public static string RunNowFlag => Path.Combine(DataDir, "run-now.flag");
     public static string LogDir => Path.Combine(DataDir, "logs");
     public static string LogFile => Path.Combine(LogDir, "actividad.log");
+    public static string ArchivoActualizaciones => Path.Combine(CarpetaUsuario, "actualizaciones.json");
 }
