@@ -149,6 +149,33 @@ public class PruebasActualizaciones
     }
 
     [TestMethod]
+    public async Task NoEscribeAtravesDeUnJunction()
+    {
+        using var carpeta = new CarpetaDePrueba();
+        var destino = Directory.CreateDirectory(Path.Combine(carpeta.Raiz, "destino")).FullName;
+        var enlace = Path.Combine(carpeta.Raiz, "enlace");
+        CrearJunction(enlace, destino);
+        var archivo = Path.Combine(enlace, "actualizaciones.json");
+
+        var consulto = false;
+        Assert.IsNull(await Actualizaciones.BuscarAsync(Instalada, Hoy, archivo,
+            () => { consulto = true; return Task.FromResult<string?>(Respuesta("v1.1.0")); }));
+        Assert.IsFalse(consulto);
+        Actualizaciones.Descartar(new AvisoDeVersion("v1.1.0", ""), archivo);
+        Assert.IsEmpty(Directory.GetFileSystemEntries(destino));
+        Directory.Delete(enlace); // borra solo el junction
+    }
+
+    private static void CrearJunction(string enlace, string destino)
+    {
+        // Un junction no necesita permisos de administrador (un enlace simbólico sí).
+        using var proceso = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+            "cmd.exe", $"/c mklink /J \"{enlace}\" \"{destino}\"") { CreateNoWindow = true, UseShellExecute = false })!;
+        proceso.WaitForExit();
+        Assert.IsTrue(File.GetAttributes(enlace).HasFlag(FileAttributes.ReparsePoint), "no se pudo crear el junction");
+    }
+
+    [TestMethod]
     public async Task ConsultaLaDireccionFijaSinMandarDatos()
     {
         HttpRequestMessage? pedido = null;

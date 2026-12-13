@@ -148,7 +148,15 @@ public static class Actualizaciones
 
     private static void GuardarEstado(EstadoActualizaciones estado, string ruta)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(ruta)!);
+        var carpeta = Path.GetDirectoryName(ruta)!;
+        Directory.CreateDirectory(carpeta);
+        // La app corre elevada y la carpeta es del usuario: si alguien la cambió por un junction o un
+        // enlace simbólico, escribir ahí podría pisar un archivo ajeno. En ese caso no se escribe nada.
+        if (EsEnlace(carpeta) || EsEnlace(ruta))
+            throw new IOException("La carpeta del aviso de versión es un enlace: no se escribe.");
         File.WriteAllText(ruta, JsonSerializer.Serialize(estado));
     }
+
+    private static bool EsEnlace(string ruta) =>
+        (File.Exists(ruta) || Directory.Exists(ruta)) && File.GetAttributes(ruta).HasFlag(FileAttributes.ReparsePoint);
 }

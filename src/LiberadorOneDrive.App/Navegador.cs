@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO;
 
 namespace LiberadorOneDrive.App;
 
@@ -15,7 +16,9 @@ public static class Navegador
         if (!Uri.TryCreate(url, UriKind.Absolute, out var direccion) || direccion.Scheme != Uri.UriSchemeHttps) return false;
         try
         {
-            using var proceso = Process.Start(new ProcessStartInfo("explorer.exe", $"\"{direccion.AbsoluteUri}\"") { UseShellExecute = true });
+            // Ruta completa: la app corre elevada y no debe tomar un explorer.exe de otra carpeta.
+            var explorador = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+            using var proceso = Process.Start(new ProcessStartInfo(explorador, $"\"{direccion.AbsoluteUri}\"") { UseShellExecute = true });
             return true;
         }
         catch (Exception)
