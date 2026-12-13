@@ -29,6 +29,12 @@ Crea carpetas de ejemplo en `%TEMP%\LiberadorOneDrive-demo` con clips y capturas
 .\publish.ps1
 ```
 
+Pruebas (MSTest):
+
+```powershell
+dotnet test LiberadorOneDrive.sln -c Release
+```
+
 El resultado queda así:
 
 ```
@@ -62,24 +68,49 @@ Si abres el `.exe` del servicio con doble clic, no aparece ninguna consola: se a
 - **Mantener los archivos descargados** (activada por defecto): marca las carpetas de origen como «Mantener siempre en este dispositivo».
 - Nunca se mueven `desktop.ini`, `thumbs.db`, los archivos ocultos o de sistema ni los temporales.
 
+### Acerca de y aviso de versión nueva
+
+- **Acerca de** (botón arriba a la derecha): nombre y versión de la app, autor, enlaces al [portfolio](https://gurizzo.github.io/Portfolio/) y a este repo, y los créditos de lo que es de terceros.
+- **Aviso de versión nueva** (en las versiones posteriores a la 1.0.0): al abrir la ventana, como mucho una vez por día, la app mira si hay un Release más nuevo. Si lo hay, muestra un aviso con **Descargar** (abre la página del Release en el navegador) y **Ahora no** (no vuelve a avisar de esa versión). Nunca descarga ni instala nada sola.
+
 ## Cosas a tener en cuenta
 
 - **Archivos «solo en línea»**: OneDrive deja los clips solo en la nube. La app y el servicio marcan las carpetas de origen como «Mantener siempre en este dispositivo», y OneDrive los descarga en tu sesión. El servicio solo mueve los archivos que ya están completos en el disco; los demás se quedan para el siguiente ciclo. Para que se descarguen, OneDrive tiene que estar abierto. El primer ciclo puede tardar y gasta ancho de banda.
 - **Papelera de OneDrive**: lo que se borra de OneDrive pasa a su papelera online. Esa papelera puede seguir ocupando cuota hasta que la vacíes o hasta que pasen unos 30 días. Si necesitas el espacio enseguida, vacíala desde onedrive.live.com.
 - Si mover un archivo falla, se intenta copiar → verificar el tamaño → borrar el original. Si el original no se puede borrar, se elimina la copia para no dejar duplicados.
 
+## Privacidad
+
+- Las carpetas, los archivos y la configuración no salen de la PC.
+- Lo único que la app consulta por Internet es `https://api.github.com/repos/Gurizzo/Liberador-OneDrive/releases/latest`, al abrir la ventana y como mucho una vez por día, para saber si hay una versión nueva. Es un pedido público, sin cuentas ni claves, que no manda datos tuyos, de la PC ni de los archivos: solo se identifica como `LiberadorOneDrive`. Como en cualquier conexión, GitHub ve la dirección IP.
+- Sin conexión o con un error no pasa nada: la app sigue igual y no muestra errores.
+- El servicio de Windows no consulta nada en Internet.
+
 ## Archivos
 
 - Configuración: `C:\ProgramData\LiberadorOneDrive\settings.json`
 - Estado del servicio: `C:\ProgramData\LiberadorOneDrive\status.json`
 - Registro: `C:\ProgramData\LiberadorOneDrive\logs\actividad.log` (también visible en la app)
+- Aviso de versión nueva: `%LOCALAPPDATA%\LiberadorOneDrive\actualizaciones.json` (por usuario: la fecha de la última consulta y la versión a la que se le dijo «Ahora no»). En modo demo va dentro de la carpeta de la demo.
 
 ## Estructura
 
 ```
-src/LiberadorOneDrive.Core      Configuración, registro y lógica de movimiento (FileMover)
+src/LiberadorOneDrive.Core      Configuración, registro, lógica de movimiento (FileMover) y aviso de versión nueva (Actualizaciones)
 src/LiberadorOneDrive.Service   Servicio de Windows (Worker Service). "--once" ejecuta un ciclo y termina
-src/LiberadorOneDrive.App       App de escritorio WPF (tema oscuro) e instalación del servicio
+src/LiberadorOneDrive.App       App de escritorio WPF (tema oscuro), instalación del servicio y ventana Acerca de
+tests/LiberadorOneDrive.Pruebas Pruebas unitarias (MSTest)
 assets/                         Icono (app.ico) compartido por la app y el servicio; se regenera con generar-icono.ps1
 docs/demo.gif                   Demostración, grabada con tools/grabar-demo.ps1 (modo --demo + UI Automation + ffmpeg)
 ```
+
+## Créditos
+
+Lo mismo que muestra la ventana **Acerca de**:
+
+- **.NET, WPF y sus librerías** (incluye `System.ServiceProcess.ServiceController` y `Microsoft.Extensions.Hosting.WindowsServices`; el `.zip` trae el runtime de .NET): Microsoft y .NET Foundation, licencia MIT ([dotnet/runtime](https://github.com/dotnet/runtime/blob/main/LICENSE.TXT), [dotnet/wpf](https://github.com/dotnet/wpf/blob/main/LICENSE.TXT)).
+- **Fuentes e íconos de Windows** (Segoe UI, Segoe Fluent Icons, Cascadia Mono, Consolas): Microsoft. Se usan las que ya trae Windows; no se incluyen en la app.
+- **Ícono de la app**: diseño propio de Gurizzo, generado con `assets/generar-icono.ps1`.
+- Solo para las pruebas (no va en la app): [MSTest](https://github.com/microsoft/testfx), Microsoft, licencia MIT.
+
+Autor: Gurizzo · [Portfolio](https://gurizzo.github.io/Portfolio/)

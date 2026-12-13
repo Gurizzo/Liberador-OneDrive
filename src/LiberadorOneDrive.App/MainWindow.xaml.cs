@@ -48,7 +48,41 @@ public partial class MainWindow : Window
         _timer.Start();
         RefreshStatus();
         _ = ScanAsync(silent: true);
+        Loaded += async (_, _) => await BuscarVersionNuevaAsync();
     }
+
+    // ───────────────────────── Versión nueva y Acerca de ─────────────────────────
+
+    private AvisoDeVersion? _versionNueva;
+
+    /// <summary>Consulta en segundo plano, como mucho una vez por día. Si no hay nada nuevo o falla, no muestra nada.</summary>
+    private async Task BuscarVersionNuevaAsync()
+    {
+        var instalada = VentanaAcercaDe.VersionInstalada;
+        _versionNueva = await Task.Run(() => Actualizaciones.BuscarAsync(instalada, DateOnly.FromDateTime(DateTime.Now),
+            AppPaths.ArchivoActualizaciones, () => Actualizaciones.ConsultarAsync()));
+        if (_versionNueva is null) return;
+        TituloVersion.Text = $"Hay una versión nueva: {_versionNueva.Etiqueta}";
+        DetalleVersion.Text = $"Tenés la v{instalada.ToString(3)}. La descarga se abre en el navegador; nada se instala solo.";
+        AvisoVersion.Visibility = Visibility.Visible;
+    }
+
+    private void DescargarVersion_Click(object sender, RoutedEventArgs e)
+    {
+        if (_versionNueva is null) return;
+        if (Navegador.AbrirEnlace(_versionNueva.Pagina))
+            AvisoVersion.Visibility = Visibility.Collapsed;
+        else
+            ShowFooter("No se pudo abrir el navegador. La versión nueva está en " + _versionNueva.Pagina, warn: true);
+    }
+
+    private void AhoraNo_Click(object sender, RoutedEventArgs e)
+    {
+        if (_versionNueva is not null) Actualizaciones.Descartar(_versionNueva, AppPaths.ArchivoActualizaciones);
+        AvisoVersion.Visibility = Visibility.Collapsed;
+    }
+
+    private void AcercaDe_Click(object sender, RoutedEventArgs e) => new VentanaAcercaDe { Owner = this }.ShowDialog();
 
     // ───────────────────────── Configuración ↔ UI ─────────────────────────
 
