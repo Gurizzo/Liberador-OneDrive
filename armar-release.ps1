@@ -40,7 +40,20 @@ if (-not (Test-Path (Join-Path $carpetaApp 'servicio\LiberadorOneDrive.Service.e
 # 2. Zip portable: carpeta LiberadorOneDrive\ adentro, sin el marcador del instalador.
 $zip = Join-Path $salida "LiberadorOneDrive-$etiqueta-win-x64.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }
-Compress-Archive -Path $carpetaApp -DestinationPath $zip -CompressionLevel Optimal
+# Entrada por entrada con «/» como separador: Compress-Archive y ZipFile.CreateFromDirectory de Windows
+# PowerShell 5.1 guardan las rutas con «\», que otras herramientas no entienden.
+Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+$flujo = [IO.File]::Open($zip, [IO.FileMode]::CreateNew)
+try {
+    $archivoZip = New-Object IO.Compression.ZipArchive($flujo, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        $base = (Get-Item $carpetaApp).FullName.TrimEnd('\') + '\'
+        foreach ($archivo in Get-ChildItem $carpetaApp -Recurse -File) {
+            $nombre = 'LiberadorOneDrive/' + $archivo.FullName.Substring($base.Length).Replace('\', '/')
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archivoZip, $archivo.FullName, $nombre, [IO.Compression.CompressionLevel]::Optimal)
+        }
+    } finally { $archivoZip.Dispose() }
+} finally { $flujo.Dispose() }
 
 # 3. Instalador.
 & $Iscc /Q "/DVersion=$version" "/DCarpeta=$carpetaApp" "/DSalida=$salida" (Join-Path $raiz 'instalador\LiberadorOneDrive.iss')

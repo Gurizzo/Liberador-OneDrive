@@ -123,6 +123,14 @@ public static class FileMover
             return;
         }
 
+        // El servicio puede correr como SYSTEM: no sigue enlaces simbólicos ni junctions y nunca toca
+        // carpetas del sistema, aunque alguien haya cambiado la configuración o las carpetas.
+        if (!RutaSegura(source, label) || !RutaSegura(destRoot, label))
+        {
+            result.Errors++;
+            return;
+        }
+
         try
         {
             Directory.CreateDirectory(destRoot);
@@ -171,7 +179,24 @@ public static class FileMover
                 if (s.OrganizeByMonth)
                     targetDir = Path.Combine(targetDir, file.LastWriteTime.ToString("yyyy-MM"));
 
+                if (file.LinkTarget is not null || Enlaces.TieneEnlace(file.DirectoryName!))
+                {
+                    result.Skipped++;
+                    Log.Warn($"Se omite {file.FullName}: es un enlace o está dentro de uno.");
+                    continue;
+                }
+                if (!RutaSegura(targetDir, label))
+                {
+                    result.Errors++;
+                    continue;
+                }
                 Directory.CreateDirectory(targetDir);
+                if (Enlaces.TieneEnlace(targetDir))
+                {
+                    result.Errors++;
+                    Log.Error($"No se mueve {file.Name}: la carpeta de destino {targetDir} es un enlace o está dentro de uno.");
+                    continue;
+                }
                 var target = Path.Combine(targetDir, file.Name);
 
                 var overwrite = false;
@@ -210,6 +235,22 @@ public static class FileMover
 
         if (s.DeleteEmptyFolders && s.IncludeSubfolders)
             DeleteEmptySubfolders(source);
+    }
+
+    /// <summary>False (y lo anota en el registro) si la ruta está en una carpeta del sistema o pasa por un enlace.</summary>
+    private static bool RutaSegura(string ruta, string label)
+    {
+        if (RutasProtegidas.EsProtegida(ruta))
+        {
+            Log.Error($"Se omiten los {label}: {ruta} está dentro de una carpeta del sistema.");
+            return false;
+        }
+        if (Enlaces.TieneEnlace(ruta))
+        {
+            Log.Error($"Se omiten los {label}: {ruta} es un enlace simbólico o un junction, o está dentro de uno.");
+            return false;
+        }
+        return true;
     }
 
     private static void MoveOne(FileInfo file, string target, bool overwrite)
@@ -302,6 +343,7 @@ public static class FileMover
     {
         try
         {
+            if (item.LinkTarget is not null) return false; // no se siguen enlaces
             var attrs = item.Attributes;
             if ((attrs & Pinned) != 0 && (attrs & Unpinned) == 0) return false;
             item.Attributes = (attrs | Pinned) & ~Unpinned;
@@ -347,6 +389,7 @@ public static class FileMover
             {
                 try
                 {
+                    if (Enlaces.EsEnlace(dir)) continue;
                     if (!Directory.EnumerateFileSystemEntries(dir).Any())
                         Directory.Delete(dir);
                 }

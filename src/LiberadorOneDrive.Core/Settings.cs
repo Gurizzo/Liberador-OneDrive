@@ -72,6 +72,8 @@ public sealed class Settings
             errors.Add("Activa al menos una carpeta de origen (vídeos o imágenes).");
         if (string.IsNullOrWhiteSpace(Destination) || !Path.IsPathFullyQualified(Destination))
             errors.Add("La carpeta de destino debe ser una ruta completa (por ejemplo E:\\xbox multimedia).");
+        else if (RutasProtegidas.EsProtegida(Destination))
+            errors.Add("La carpeta de destino no puede estar dentro de Windows, Archivos de programa ni ProgramData.");
         if (IntervalValue < 1)
             errors.Add("El intervalo debe ser al menos 1.");
         if (MinFileAgeMinutes < 0)
@@ -97,6 +99,8 @@ public sealed class Settings
             errors.Add($"La carpeta de {label} debe ser una ruta completa.");
             return;
         }
+        if (RutasProtegidas.EsProtegida(source))
+            errors.Add($"La carpeta de {label} no puede estar dentro de Windows, Archivos de programa ni ProgramData.");
         if (string.IsNullOrWhiteSpace(Destination) || !Path.IsPathFullyQualified(Destination)) return;
 
         if (PathUtil.IsSameOrInside(Destination, source))

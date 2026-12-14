@@ -4,11 +4,14 @@
 ; - Por usuario, sin permisos de administrador (%LOCALAPPDATA%\Programs\Liberador OneDrive).
 ; - Accesos directos con el ícono de la app en el menú Inicio y (opcional) en el escritorio.
 ; - Deja «instalado.txt» junto a la app: así el aviso de versión nueva ofrece el instalador y no el zip.
-; - El servicio de Windows lo sigue instalando la app (pide administrador por su manifiesto). El
-;   instalador solo lo toca si está registrado con el ejecutable de ESTA carpeta, y siempre a través de
-;   «LiberadorOneDrive.exe --servicio detener|iniciar|quitar», que pide permiso a Windows en ese momento:
-;     · al actualizar, si está en ejecución, lo detiene y al terminar lo vuelve a iniciar;
-;     · al desinstalar, lo detiene y lo quita (si la persona no da permiso, explica cómo quitarlo a mano).
+; - El servicio de Windows lo sigue instalando la app (pide administrador por su manifiesto), que lo copia
+;   a %ProgramFiles%\Liberador OneDrive\servicio (solo escriben los administradores) y anota en
+;   HKLM\SOFTWARE\LiberadorOneDrive desde qué carpeta se instaló. El instalador solo lo toca si es el de
+;   ESTA carpeta, y siempre con «LiberadorOneDrive.exe --servicio actualizar|quitar», que pide permiso a
+;   Windows en ese momento:
+;     · al actualizar, si los binarios cambiaron, copia los nuevos a la carpeta protegida;
+;     · al desinstalar, lo detiene y lo quita ANTES de empezar. Si no se puede (por ejemplo, se rechaza el
+;       permiso), la desinstalación se cancela y explica cómo quitarlo a mano.
 ; - Al desinstalar pregunta si borrar la configuración (No por defecto). Borra solo archivos propios, por
 ;   nombre exacto, y solo si existe el archivo de configuración. En modo silencioso no borra nada.
 ;   Nunca toca clips ni capturas ni nada de OneDrive.
@@ -32,6 +35,7 @@
 
 #define NombreServicio "LiberadorOneDrive"
 #define ClaveServicio "SYSTEM\CurrentControlSet\Services\LiberadorOneDrive"
+#define ClaveOrigen "SOFTWARE\LiberadorOneDrive"
 
 [Setup]
 ; El AppId identifica la app para actualizar y desinstalar: no cambiarlo nunca.
@@ -92,47 +96,40 @@ const
   AtributoEnlace = $400; { FILE_ATTRIBUTE_REPARSE_POINT: junction o enlace simbólico }
   Salto = #13#10;
 
-var
-  ReiniciarServicio: Boolean;
-
-function EjecutableDelServicio(Carpeta: String): String;
+function EjecutableProtegido: String;
 begin
-  Result := AddBackslash(Carpeta) + 'servicio\LiberadorOneDrive.Service.exe';
+  Result := ExpandConstant('{commonpf64}\Liberador OneDrive\servicio\LiberadorOneDrive.Service.exe');
 end;
 
 function ServicioInstalado: Boolean;
 begin
-  Result := RegKeyExists(HKLM, '{#ClaveServicio}');
+  Result := RegKeyExists(HKLM64, '{#ClaveServicio}');
 end;
 
-{ True si el servicio está registrado con el ejecutable de esta carpeta (no el de otra copia de la app). }
-function ServicioEsDe(Carpeta: String): Boolean;
+function SinComillas(Ruta: String): String;
 var
-  Ruta: String;
   Cierre: Integer;
 begin
-  Result := False;
-  if not RegQueryStringValue(HKLM, '{#ClaveServicio}', 'ImagePath', Ruta) then Exit;
-  Ruta := Trim(Ruta);
-  if (Length(Ruta) > 1) and (Ruta[1] = '"') then
+  Result := Trim(Ruta);
+  if (Length(Result) > 1) and (Result[1] = '"') then
   begin
-    Delete(Ruta, 1, 1);
-    Cierre := Pos('"', Ruta);
-    if Cierre > 0 then Ruta := Copy(Ruta, 1, Cierre - 1);
+    Delete(Result, 1, 1);
+    Cierre := Pos('"', Result);
+    if Cierre > 0 then Result := Copy(Result, 1, Cierre - 1);
   end;
-  Result := CompareText(Ruta, EjecutableDelServicio(Carpeta)) = 0;
 end;
 
-{ sc.exe no traduce los nombres de estado: si no dice STOPPED, está corriendo, arrancando o deteniéndose. }
-function ServicioActivo: Boolean;
+{ True si el servicio es el de esta copia: corre la copia protegida de Archivos de programa y en el
+  registro figura que se instaló desde esta carpeta. El de otra copia de la app no se toca. }
+function ServicioEsDe(Carpeta: String): Boolean;
 var
-  Salida: TExecOutput;
-  Codigo: Integer;
+  Ruta, Origen: String;
 begin
   Result := False;
-  if ExecAndCaptureOutput(ExpandConstant('{sys}\sc.exe'), 'query {#NombreServicio}', '', SW_HIDE,
-     ewWaitUntilTerminated, Codigo, Salida) and (Codigo = 0) then
-    Result := Pos('STOPPED', Uppercase(StringJoin(' ', Salida.StdOut))) = 0;
+  if not RegQueryStringValue(HKLM64, '{#ClaveServicio}', 'ImagePath', Ruta) then Exit;
+  if CompareText(SinComillas(Ruta), EjecutableProtegido) <> 0 then Exit;
+  if not RegQueryStringValue(HKLM64, '{#ClaveOrigen}', 'CarpetaDeOrigen', Origen) then Exit;
+  Result := CompareText(RemoveBackslashUnlessRoot(Origen), RemoveBackslashUnlessRoot(Carpeta)) = 0;
 end;
 
 { Corre «LiberadorOneDrive.exe --servicio <orden>»; Windows pide permiso de administrador. }
@@ -160,49 +157,53 @@ end;
 
 { ---------------- Instalar / actualizar ---------------- }
 
-function PrepareToInstall(var NeedsRestart: Boolean): String;
+{ Si el servicio es de esta carpeta y sus binarios cambiaron, se copian los nuevos a la carpeta protegida. }
+procedure CurStepChanged(CurStep: TSetupStep);
 var
-  Carpeta: String;
+  Carpeta, Nuevo: String;
 begin
-  Result := '';
+  if CurStep <> ssPostInstall then Exit;
   Carpeta := ExpandConstant('{app}');
-  if not (ServicioEsDe(Carpeta) and ServicioActivo) then Exit;
+  if not ServicioEsDe(Carpeta) then Exit;
+  Nuevo := AddBackslash(Carpeta) + 'servicio\LiberadorOneDrive.Service.exe';
+  if FileExists(EjecutableProtegido) and
+     (GetSHA256OfFile(Nuevo) = GetSHA256OfFile(EjecutableProtegido)) then Exit;
 
   if WizardSilent then
   begin
-    Result := 'El servicio de Liberador OneDrive está en ejecución desde esta carpeta. ' +
-      'Detenelo desde la app y volvé a correr el instalador.';
+    Log('El servicio quedó con la versión anterior (instalación silenciosa).');
     Exit;
   end;
-
-  MsgBox('El servicio de Windows de Liberador OneDrive está en ejecución desde esta carpeta.' + Salto + Salto +
-    'Para actualizar hay que detenerlo un momento y después volver a iniciarlo. Windows va a pedir ' +
-    'permiso de administrador para cada paso.', mbInformation, MB_OK);
-  if OrdenAlServicio(Carpeta, 'detener') then
-    ReiniciarServicio := True
-  else
-    Result := 'No se pudo detener el servicio (¿se rechazó el permiso de administrador?). ' +
-      'Detenelo desde la app con el botón «Detener» y volvé a correr el instalador.';
-end;
-
-procedure CurStepChanged(CurStep: TSetupStep);
-begin
-  if (CurStep = ssPostInstall) and ReiniciarServicio then
-    if not OrdenAlServicio(ExpandConstant('{app}'), 'iniciar') then
-      MsgBox('La app se actualizó, pero el servicio quedó detenido. Abrí Liberador OneDrive y ' +
-        'tocá «Iniciar».', mbInformation, MB_OK);
+  MsgBox('Hay que actualizar también el servicio de Windows de Liberador OneDrive.' + Salto + Salto +
+    'Windows va a pedir permiso de administrador para copiar la versión nueva a Archivos de programa.',
+    mbInformation, MB_OK);
+  if not OrdenAlServicio(Carpeta, 'actualizar') then
+    MsgBox('No se pudo actualizar el servicio: sigue funcionando con la versión anterior. Para actualizarlo, ' +
+      'abrí Liberador OneDrive, tocá «Desinstalar» y después «Instalar servicio».', mbInformation, MB_OK);
 end;
 
 { ---------------- Desinstalar ---------------- }
 
-procedure QuitarServicio(Carpeta: String);
+{ Antes de empezar: si el servicio es de esta carpeta, se quita. Si no se puede, no se desinstala nada,
+  para no dejar un servicio de Windows apuntando a archivos que ya no están. }
+function InitializeUninstall: Boolean;
 var
+  Carpeta: String;
   Espera: Integer;
 begin
+  Result := True;
+  Carpeta := ExpandConstant('{app}');
+  if not ServicioEsDe(Carpeta) then Exit;
+
   if not UninstallSilent then
-    MsgBox('El servicio de Windows de Liberador OneDrive está instalado desde esta carpeta y hay que ' +
-      'quitarlo antes de borrar la app.' + Salto + Salto +
-      'Windows va a pedir permiso de administrador para detenerlo y quitarlo.', mbInformation, MB_OK);
+    if MsgBox('El servicio de Windows de Liberador OneDrive está instalado desde esta carpeta y hay que ' +
+        'quitarlo antes de desinstalar la app.' + Salto + Salto +
+        'Windows va a pedir permiso de administrador para detenerlo y quitarlo. ¿Seguir?',
+        mbConfirmation, MB_YESNO) <> IDYES then
+    begin
+      Result := False;
+      Exit;
+    end;
 
   OrdenAlServicio(Carpeta, 'quitar');
   { Windows borra el registro del servicio cuando termina de detenerse. }
@@ -215,14 +216,17 @@ begin
 
   if ServicioInstalado then
   begin
-    Log('El servicio sigue instalado.');
+    Log('El servicio sigue instalado: se cancela la desinstalación.');
+    Result := False;
     if not UninstallSilent then
-      MsgBox('No se pudo quitar el servicio de Windows (¿se rechazó el permiso de administrador?).' + Salto + Salto +
-        'Para quitarlo a mano, abrí «Terminal (Administrador)» y ejecutá estas dos órdenes:' + Salto + Salto +
+      MsgBox('No se pudo quitar el servicio de Windows (¿se rechazó el permiso de administrador?), así que ' +
+        'no se desinstaló nada.' + Salto + Salto +
+        'Podés volver a intentarlo, o quitar el servicio desde Liberador OneDrive con «Desinstalar». ' +
+        'También a mano: abrí «Terminal (Administrador)» y ejecutá estas dos órdenes:' + Salto + Salto +
         '    sc.exe stop {#NombreServicio}' + Salto +
         '    sc.exe delete {#NombreServicio}' + Salto + Salto +
-        'Si los archivos de la app no se pueden borrar ahora, se borran al reiniciar o podés borrar a mano la carpeta:' + Salto +
-        Carpeta, mbError, MB_OK);
+        'y después borrá la carpeta ' + ExtractFileDir(ExtractFileDir(EjecutableProtegido)) + '.',
+        mbError, MB_OK);
   end;
 end;
 
@@ -246,6 +250,7 @@ end;
 procedure BorrarConfiguracion(Datos, Usuario: String);
 var
   Logs: String;
+  Codigo: Integer;
 begin
   if HayConfiguracionDeDatos(Datos) then
   begin
@@ -270,30 +275,36 @@ begin
     RemoveDir(Usuario);
   end;
 
+  { Desde la 1.1.0 la carpeta de datos es solo para administradores: lo que quedó lo borra la app elevada. }
+  if FileExists(AddBackslash(Datos) + 'settings.json') and
+     (CompareText(Datos, ExpandConstant('{commonappdata}\LiberadorOneDrive')) = 0) then
+  begin
+    MsgBox('Para borrar la configuración de ' + Datos + ' Windows va a pedir permiso de administrador.',
+      mbInformation, MB_OK);
+    if not ShellExec('', ExpandConstant('{app}\LiberadorOneDrive.exe'), '--borrar-configuracion', '',
+       SW_HIDE, ewWaitUntilTerminated, Codigo) then
+      Log(Format('No se pudo correr --borrar-configuracion (%d)', [Codigo]));
+  end;
+
   if FileExists(AddBackslash(Datos) + 'settings.json') or FileExists(AddBackslash(Usuario) + 'actualizaciones.json') then
-    MsgBox('No se pudieron borrar todos los archivos de configuración. Podés borrarlos a mano en:' + Salto + Salto +
-      Datos + Salto + Usuario, mbInformation, MB_OK);
+    MsgBox('No se pudieron borrar todos los archivos de configuración (¿se rechazó el permiso de ' +
+      'administrador?). Podés borrarlos a mano en:' + Salto + Salto + Datos + Salto + Usuario, mbInformation, MB_OK);
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  Carpeta, Datos, Usuario, Aviso: String;
+  Datos, Usuario, Aviso: String;
 begin
-  { Antes de borrar los archivos: el ejecutable todavía está para quitar el servicio. }
   if CurUninstallStep <> usUninstall then Exit;
-  Carpeta := ExpandConstant('{app}');
-  Datos := ExpandConstant('{#CarpetaDatos}');
-  Usuario := ExpandConstant('{#CarpetaUsuario}');
-
-  if ServicioEsDe(Carpeta) then QuitarServicio(Carpeta);
-
   { En modo silencioso no se borra nada de la configuración. }
   if UninstallSilent then Exit;
+  Datos := ExpandConstant('{#CarpetaDatos}');
+  Usuario := ExpandConstant('{#CarpetaUsuario}');
   if not (HayConfiguracionDeDatos(Datos) or HayConfiguracionDeUsuario(Usuario)) then Exit;
 
   Aviso := '';
-  if ServicioInstalado and not ServicioEsDe(Carpeta) then
-    Aviso := Salto + Salto + 'Ojo: hay un servicio de Liberador OneDrive instalado desde otra carpeta que usa ' +
+  if ServicioInstalado then
+    Aviso := Salto + Salto + 'Ojo: hay un servicio de Liberador OneDrive instalado desde otra copia de la app que usa ' +
       'esta misma configuración. Ese servicio no se toca.';
 
   if MsgBox('¿Borrar también la configuración de Liberador OneDrive?' + Salto + Salto +

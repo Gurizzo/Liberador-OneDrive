@@ -1,0 +1,14 @@
+# Finales de línea normalizados (LF en el repo); git los convierte en Windows.
+* text=auto
+
+# Scripts de shell siempre con LF.
+*.sh text eol=lf
+
+# Binarios: sin conversión.
+*.ico binary
+*.png binary
+*.gif binary
+*.jpg binary
+*.exe binary
+*.dll binary
+*.zip binary

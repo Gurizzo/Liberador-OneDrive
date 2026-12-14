@@ -36,6 +36,9 @@ public static class Actualizaciones
     public const int TamanioMaximoBytes = 256 * 1024;
     private static readonly TimeSpan EsperaMaxima = TimeSpan.FromSeconds(5);
 
+    // Para armar el enlace directo al archivo, la etiqueta tiene que ser exactamente vX.Y.Z (así se publican).
+    private static readonly Regex EtiquetaDeArchivo = new(@"\Av[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}\z");
+
     // Solo números separados por puntos: "demo" no es una versión y "v1.1.0-beta" es una versión previa.
     private static readonly Regex FormatoDeVersion = new(@"\A[vV]?([0-9]{1,9}(?:\.[0-9]{1,9}){1,3})\z");
 
@@ -77,12 +80,14 @@ public static class Actualizaciones
     /// <summary>
     /// Enlace al archivo del Release: «LiberadorOneDrive-vX.Y.Z-setup.exe» para la app instalada y
     /// «LiberadorOneDrive-vX.Y.Z-win-x64.zip» para la portable. Se arma con el prefijo fijo y la etiqueta
-    /// validada; si la etiqueta no es de una versión final, lanza ArgumentException.
+    /// validada. Si la etiqueta es de una versión final pero no tiene la forma exacta vX.Y.Z, devuelve la
+    /// página del Release. Si no es de una versión final, lanza ArgumentException.
     /// </summary>
     public static string EnlaceDeDescarga(string etiqueta, bool instalada)
     {
         if (LeerVersion(etiqueta) is null)
             throw new ArgumentException("La etiqueta no es de una versión final.", nameof(etiqueta));
+        if (!EtiquetaDeArchivo.IsMatch(etiqueta)) return PrefijoDePagina + etiqueta;
         var archivo = instalada ? $"LiberadorOneDrive-{etiqueta}-setup.exe" : $"LiberadorOneDrive-{etiqueta}-win-x64.zip";
         return PrefijoDeDescarga + etiqueta + "/" + archivo;
     }

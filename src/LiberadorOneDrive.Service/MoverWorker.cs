@@ -14,6 +14,7 @@ public sealed class MoverWorker : BackgroundService
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
         Log.Info($"Servicio iniciado (cuenta: {Environment.UserDomainName}\\{Environment.UserName}).");
+        CerrarPermisosDeDatos();
 
         var settings = SettingsStore.Load();
         var settingsStamp = SettingsStore.LastWriteUtc();
@@ -73,6 +74,23 @@ public sealed class MoverWorker : BackgroundService
             status.NextRunUtc = null;
             StatusStore.Save(status);
             Log.Info("Servicio detenido.");
+        }
+    }
+
+    /// <summary>
+    /// Como SYSTEM, deja la carpeta de datos con permisos cerrados (solo administradores escriben), así nadie
+    /// más puede cambiar la configuración que lee el servicio. Con otra cuenta no puede: lo hace la app.
+    /// </summary>
+    private static void CerrarPermisosDeDatos()
+    {
+        try
+        {
+            using var identidad = System.Security.Principal.WindowsIdentity.GetCurrent();
+            if (identidad.IsSystem) PermisosDeDatos.Proteger(AppPaths.DataDir, null);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("No se pudieron cerrar los permisos de la carpeta de datos: " + ex.Message);
         }
     }
 

@@ -14,7 +14,10 @@ public enum ServiceState { NoInstalado, Detenido, Iniciando, EnEjecucion, Deteni
 /// <summary>Instala, controla y desinstala el servicio de Windows (requiere administrador).</summary>
 public static class ServiceManager
 {
+    /// <summary>Servicio que viene junto a la app (origen de la copia; Windows nunca lo ejecuta desde acá).</summary>
     public static string ServiceExePath => Path.Combine(AppContext.BaseDirectory, AppPaths.ServiceSubfolder, AppPaths.ServiceExeName);
+
+    private static string CarpetaDeEstaApp => Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
 
     public static bool IsAdministrator()
     {
@@ -73,8 +76,6 @@ public static class ServiceManager
         if (!File.Exists(ServiceExePath))
             throw new FileNotFoundException($"No se encontró {AppPaths.ServiceExeName} junto a la aplicación.", ServiceExePath);
 
-        EnsureDataDirAccess();
-
         if (!string.IsNullOrWhiteSpace(account))
         {
             account = NormalizeAccount(account);
@@ -89,13 +90,21 @@ public static class ServiceManager
             password = null;
         }
 
+        EnsureDataDirAccess(account ?? "LocalSystem");
+
+        // Windows ejecuta una copia en Archivos de programa, donde solo escriben los administradores:
+        // la carpeta de la app (por usuario o portable) la puede cambiar cualquiera que use la cuenta.
+        var copiados = CopiaDelServicio.Copiar(Path.GetDirectoryName(ServiceExePath)!, AppPaths.CarpetaServicioProtegida);
+        AnotarCarpetaDeOrigen();
+        Log.Info($"Servicio copiado a {AppPaths.CarpetaServicioProtegida} ({copiados} archivo(s), SHA-256 verificado).");
+
         var scm = Native.OpenSCManager(null, null, Native.SC_MANAGER_ALL_ACCESS);
         if (scm == IntPtr.Zero) throw new Win32Exception();
         try
         {
             var svc = Native.CreateService(scm, AppPaths.ServiceName, AppPaths.ServiceDisplayName,
                 Native.SERVICE_ALL_ACCESS, Native.SERVICE_WIN32_OWN_PROCESS, Native.SERVICE_AUTO_START,
-                Native.SERVICE_ERROR_NORMAL, $"\"{ServiceExePath}\"", null, IntPtr.Zero, null, account, password);
+                Native.SERVICE_ERROR_NORMAL, $"\"{AppPaths.EjecutableServicioProtegido}\"", null, IntPtr.Zero, null, account, password);
             if (svc == IntPtr.Zero)
             {
                 var err = Marshal.GetLastWin32Error();
@@ -165,33 +174,90 @@ public static class ServiceManager
         Stop();
         RunSc($"delete {AppPaths.ServiceName}");
         Log.Info("Servicio desinstalado.");
+        try
+        {
+            CopiaDelServicio.Borrar(AppPaths.CarpetaServicioProtegida);
+            Microsoft.Win32.Registry.LocalMachine.DeleteSubKeyTree(AppPaths.ClaveRegistro, throwOnMissingSubKey: false);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"No se pudo borrar la copia del servicio en {AppPaths.CarpetaServicioProtegida}: {ex.Message}");
+        }
+    }
+
+    /// <summary>Detiene el servicio, copia los binarios nuevos desde la carpeta de la app (verificados) y lo vuelve a iniciar si estaba en marcha.</summary>
+    public static void Actualizar()
+    {
+        var estabaEnMarcha = GetState() == ServiceState.EnEjecucion;
+        Stop();
+        var copiados = CopiaDelServicio.Copiar(Path.GetDirectoryName(ServiceExePath)!, AppPaths.CarpetaServicioProtegida);
+        EnsureDataDirAccess();
+        Log.Info($"Servicio actualizado en {AppPaths.CarpetaServicioProtegida} ({copiados} archivo(s), SHA-256 verificado).");
+        if (estabaEnMarcha) Start();
+    }
+
+    /// <summary>Ruta con la que Windows tiene registrado el servicio (ImagePath), o null si no está instalado.</summary>
+    public static string? RutaRegistrada()
+    {
+        using var clave = Microsoft.Win32.Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{AppPaths.ServiceName}");
+        return clave?.GetValue("ImagePath") as string;
+    }
+
+    private static string? CarpetaDeOrigenRegistrada()
+    {
+        using var clave = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(AppPaths.ClaveRegistro);
+        return clave?.GetValue(AppPaths.ValorCarpetaDeOrigen) as string;
+    }
+
+    private static void AnotarCarpetaDeOrigen()
+    {
+        using var clave = Microsoft.Win32.Registry.LocalMachine.CreateSubKey(AppPaths.ClaveRegistro);
+        clave.SetValue(AppPaths.ValorCarpetaDeOrigen, CarpetaDeEstaApp);
     }
 
     /// <summary>
-    /// Órdenes que manda el instalador («LiberadorOneDrive.exe --servicio detener|iniciar|quitar»).
-    /// Windows pide permiso de administrador por el manifiesto de la app. Solo se toca el servicio si
-    /// está registrado con el ejecutable de esta misma carpeta; el de otra copia de la app no se toca.
+    /// True si el servicio instalado corre desde una carpeta que no es la protegida (instalaciones de la v1.0.0):
+    /// hay que desinstalarlo y volver a instalarlo.
+    /// </summary>
+    public static bool EsServicioSinProteger()
+    {
+        if (DemoMode.Enabled) return false;
+        try
+        {
+            var ruta = RutaRegistrada();
+            return ruta is not null && !ServicioRegistrado.EsElMismoEjecutable(ruta, AppPaths.EjecutableServicioProtegido);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Órdenes que manda el instalador («LiberadorOneDrive.exe --servicio detener|iniciar|quitar|actualizar»).
+    /// Windows pide permiso de administrador por el manifiesto de la app. Solo se toca el servicio si corre
+    /// la copia protegida y en el registro figura que se instaló desde esta carpeta; el de otra copia no se toca.
     /// Devuelve 0 si salió bien (o no había nada que hacer), 1 si falló, 2 si el servicio es de otra
     /// carpeta y 3 si la orden no existe.
     /// </summary>
     public static int EjecutarOrdenDelInstalador(string orden)
     {
-        if (orden is not ("detener" or "iniciar" or "quitar")) return 3;
+        if (orden is not ("detener" or "iniciar" or "quitar" or "actualizar")) return 3;
         try
         {
-            string? registrada;
-            using (var clave = Microsoft.Win32.Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{AppPaths.ServiceName}"))
-                registrada = clave?.GetValue("ImagePath") as string;
+            var registrada = RutaRegistrada();
             if (registrada is null) return 0; // no está instalado
-            if (!ServicioRegistrado.EsElMismoEjecutable(registrada, ServiceExePath))
+            var origen = CarpetaDeOrigenRegistrada();
+            if (!ServicioRegistrado.EsDeEstaCopia(registrada, origen, AppPaths.EjecutableServicioProtegido, CarpetaDeEstaApp))
             {
-                Log.Warn($"Instalador: el servicio es de otra carpeta ({registrada}); no se toca.");
+                Log.Warn($"Instalador: el servicio es de otra copia ({registrada}, origen {origen ?? "sin anotar"}); no se toca.");
                 return 2;
             }
             switch (orden)
             {
                 case "detener": Stop(); Log.Info("Instalador: servicio detenido."); break;
                 case "iniciar": Start(); Log.Info("Instalador: servicio iniciado."); break;
+                case "actualizar": Actualizar(); break;
                 default: Uninstall(); break;
             }
             return 0;
@@ -204,21 +270,25 @@ public static class ServiceManager
     }
 
     /// <summary>
-    /// Crea C:\ProgramData\LiberadorOneDrive y da permiso de modificación a los usuarios
-    /// autenticados, para que el servicio pueda escribir aunque se ejecute con otra cuenta.
+    /// Crea C:\ProgramData\LiberadorOneDrive con permisos cerrados: SYSTEM y Administradores con control total,
+    /// la cuenta del servicio (si es otra) con modificación y el resto solo lectura. Quita el permiso de
+    /// modificación para todos los usuarios que ponía la v1.0.0. <paramref name="cuentaDelServicio"/> null =
+    /// la cuenta con la que está instalado el servicio ahora.
     /// </summary>
-    public static void EnsureDataDirAccess()
+    public static void EnsureDataDirAccess(string? cuentaDelServicio = null)
     {
         if (DemoMode.Enabled) return;
-        var dir = Directory.CreateDirectory(AppPaths.DataDir);
         try
         {
-            var security = dir.GetAccessControl();
-            var users = new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null);
-            security.AddAccessRule(new FileSystemAccessRule(users, FileSystemRights.Modify,
-                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
-                PropagationFlags.None, AccessControlType.Allow));
-            dir.SetAccessControl(security);
+            cuentaDelServicio ??= GetAccount();
+            SecurityIdentifier? sid = null;
+            if (!string.IsNullOrWhiteSpace(cuentaDelServicio) && !cuentaDelServicio.Equals("LocalSystem", StringComparison.OrdinalIgnoreCase))
+            {
+                var nombre = NormalizeAccount(cuentaDelServicio);
+                if (nombre.StartsWith(@".\", StringComparison.Ordinal)) nombre = Environment.MachineName + nombre[1..];
+                sid = (SecurityIdentifier)new NTAccount(nombre).Translate(typeof(SecurityIdentifier));
+            }
+            PermisosDeDatos.Proteger(AppPaths.DataDir, sid);
         }
         catch (Exception ex)
         {

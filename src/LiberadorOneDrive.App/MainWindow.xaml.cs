@@ -41,8 +41,14 @@ public partial class MainWindow : Window
         }
         else if (!_isAdmin)
             ShowFooter("Ejecuta la aplicación como administrador para guardar la configuración y controlar el servicio.", warn: true);
+        else if (ServiceManager.EsServicioSinProteger())
+            ShowFooter("Seguridad: el servicio está instalado desde una carpeta que cualquier usuario puede modificar. " +
+                       "Tocá «Desinstalar» y después «Instalar servicio»: así corre desde una copia protegida en Archivos de programa.", warn: true);
         else
             ShowFooter("Configuración cargada desde " + AppPaths.SettingsFile);
+
+        // Cierra los permisos de la carpeta de datos (la v1.0.0 dejaba que cualquier usuario la modificara).
+        if (_isAdmin && !DemoMode.Enabled) _ = Task.Run(() => ServiceManager.EnsureDataDirAccess());
 
         _timer.Tick += (_, _) => RefreshStatus();
         _timer.Start();

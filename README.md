@@ -18,7 +18,7 @@ En [Releases](../../releases) hay dos formas de bajarla. Las dos incluyen el run
 | Archivo | Para qué |
 |---|---|
 | `LiberadorOneDrive-vX.Y.Z-setup.exe` | **Instalador.** Se instala solo para tu usuario, sin permisos de administrador, en `%LOCALAPPDATA%\Programs\Liberador OneDrive`. Deja accesos directos en el menú Inicio y, si quieres, en el escritorio, y se desinstala desde **Configuración > Aplicaciones**. |
-| `LiberadorOneDrive-vX.Y.Z-win-x64.zip` | **Portable.** Descomprímelo en una carpeta fija (por ejemplo `C:\Programas\LiberadorOneDrive`) y abre `LiberadorOneDrive.exe`. |
+| `LiberadorOneDrive-vX.Y.Z-win-x64.zip` | **Portable.** Descomprímelo en una carpeta tuya y abre `LiberadorOneDrive.exe`. |
 
 > **Aviso de Windows SmartScreen:** los archivos no están firmados digitalmente (un certificado cuesta dinero), así que la primera vez Windows puede mostrar «Windows protegió su PC». Toca **Más información** y luego **Ejecutar de todas formas**. Si prefieres comprobar el archivo, compara su SHA-256 con el que figura en las notas del Release (`Get-FileHash <archivo>`).
 
@@ -26,8 +26,8 @@ La app pide permiso de administrador al abrirse porque instala y controla un ser
 
 ### Actualizar y desinstalar
 
-- **Actualizar**: instala la versión nueva encima (o reemplaza la carpeta de la portable). La configuración queda igual. Si el servicio está en ejecución desde la carpeta instalada, el instalador lo detiene, actualiza y lo vuelve a iniciar; Windows pide permiso de administrador para cada paso.
-- **Desinstalar** (versión instalada): si el servicio de Windows se instaló desde esa carpeta, el desinstalador lo detiene y lo quita, y para eso Windows pide permiso de administrador. Si no lo das, explica cómo quitarlo a mano (`sc.exe stop LiberadorOneDrive` y `sc.exe delete LiberadorOneDrive` en una terminal de administrador). Un servicio instalado desde otra carpeta (por ejemplo, desde la portable) no se toca.
+- **Actualizar**: instala la versión nueva encima (o reemplaza la carpeta de la portable). La configuración queda igual. Si el servicio se instaló desde la carpeta instalada y cambió, el instalador copia la versión nueva del servicio (Windows pide permiso de administrador). Con la portable: desinstala el servicio desde la app vieja y vuelve a instalarlo desde la nueva.
+- **Desinstalar** (versión instalada): si el servicio de Windows se instaló desde esa carpeta, el desinstalador lo detiene y lo quita antes de empezar, y para eso Windows pide permiso de administrador. Si no se puede, **no desinstala nada** y explica cómo quitarlo a mano (`sc.exe stop LiberadorOneDrive` y `sc.exe delete LiberadorOneDrive` en una terminal de administrador, y borrar `C:\Program Files\Liberador OneDrive`). Un servicio instalado desde otra copia de la app no se toca.
 - Después pregunta si borrar también la configuración, con **No** por defecto. Si dices que sí, borra solo los archivos propios de la app (ver [Archivos](#archivos)) y nunca tus clips ni capturas ni nada de OneDrive. En una desinstalación silenciosa (`/SILENT`) no borra nada.
 - **Portable**: desde la app, desinstala el servicio y luego borra la carpeta.
 
@@ -70,14 +70,14 @@ Deja en `release\` el `-setup.exe`, el `-win-x64.zip` y muestra el SHA-256 de ca
 
 Si abres el `.exe` del servicio con doble clic, no aparece ninguna consola: se abre la aplicación.
 
-> El servicio se registra apuntando a `dist\servicio\LiberadorOneDrive.Service.exe`. Si mueves la carpeta `dist`, primero desinstala el servicio y luego vuelve a instalarlo.
+> Al instalar el servicio, la app copia `servicio\` a `C:\Program Files\Liberador OneDrive\servicio\` y Windows lo ejecuta desde ahí. Si publicas una versión nueva del servicio, desinstálalo y vuelve a instalarlo desde la app (el instalador lo hace solo).
 
 ## Uso
 
 1. Abre `dist\LiberadorOneDrive.exe`. Pide permisos de administrador porque instala y controla un servicio.
 2. Revisa las carpetas, el intervalo y las opciones, y pulsa **Guardar configuración**.
-3. En **Servicio de Windows**, pulsa **Instalar servicio**. Se instala con la cuenta del sistema (LocalSystem), así que no hace falta contraseña. Funciona aunque entres a Windows solo con PIN o tu cuenta Microsoft no tenga contraseña.
-   - Opción avanzada **Usar otra cuenta con contraseña**: la app comprueba la contraseña antes de instalar y, si no es correcta, no instala nada.
+3. En **Servicio de Windows**, pulsa **Instalar servicio**. La app copia el servicio a `C:\Program Files\Liberador OneDrive\servicio` (donde solo escriben los administradores) y lo registra desde ahí. Se instala con la cuenta del sistema (LocalSystem), así que no hace falta contraseña. Funciona aunque entres a Windows solo con PIN o tu cuenta Microsoft no tenga contraseña.
+   - Opción avanzada **Usar otra cuenta con contraseña**: la app comprueba la contraseña antes de instalar y, si no es correcta, no instala nada. **Es la opción más segura**: con tu propia cuenta, el servicio tiene los mismos permisos que tú y no los de todo el sistema. Necesita la contraseña de la cuenta (el PIN no sirve).
 4. El servicio arranca solo con Windows. Si cambias algo en la app, el servicio lo aplica a los pocos segundos de guardar.
 5. **Ejecutar ahora** lanza un ciclo inmediato. Si el servicio está en marcha, el ciclo lo hace el servicio; si no, lo hace la propia app.
 
@@ -110,11 +110,19 @@ Si abres el `.exe` del servicio con doble clic, no aparece ninguna consola: se a
 - Sin conexión o con un error no pasa nada: la app sigue igual y no muestra errores.
 - El servicio de Windows no consulta nada en Internet.
 
+## Seguridad
+
+- La carpeta de datos (`C:\ProgramData\LiberadorOneDrive`) solo la pueden modificar los administradores, el sistema y la cuenta del servicio; el resto de los usuarios solo la lee. La app (que corre como administrador) y el servicio cierran los permisos al arrancar, así que también se corrigen los que dejaba la v1.0.0.
+- El servicio nunca mueve ni escribe archivos dentro de Windows, Archivos de programa ni ProgramData, y no sigue enlaces simbólicos ni junctions: ni en las carpetas de origen y destino, ni al recorrer subcarpetas, ni en el registro de actividad.
+- Windows ejecuta el servicio desde una copia en `C:\Program Files\Liberador OneDrive\servicio`, no desde la carpeta de la app, que tu usuario puede modificar.
+- **Si instalaste el servicio con la v1.0.0**, actualiza y vuelve a instalarlo (en la app: **Desinstalar** y después **Instalar servicio**). La app te lo recuerda al abrirse.
+
 ## Archivos
 
 - Configuración: `C:\ProgramData\LiberadorOneDrive\settings.json`
 - Estado del servicio: `C:\ProgramData\LiberadorOneDrive\status.json`
 - Registro: `C:\ProgramData\LiberadorOneDrive\logs\actividad.log` y `actividad.old.log` (también visible en la app)
+- Copia del servicio que ejecuta Windows: `C:\Program Files\Liberador OneDrive\servicio\` y, en `HKLM\SOFTWARE\LiberadorOneDrive`, la carpeta de la app desde la que se instaló.
 - Marcador de instalación: `instalado.txt` junto a `LiberadorOneDrive.exe` (lo deja el instalador; la portable no lo tiene). Solo sirve para que el aviso de versión nueva ofrezca el instalador.
 - Aviso de versión nueva: `%LOCALAPPDATA%\LiberadorOneDrive\actualizaciones.json` (por usuario: la fecha de la última consulta y la versión a la que se le dijo «Ahora no»). En modo demo va dentro de la carpeta de la demo.
 

@@ -30,7 +30,9 @@ if ($svc -and $svc.Status -eq 'Running') {
 $extra = @()
 if ($UnArchivo) {
     if (-not $SelfContained) { throw '-UnArchivo va junto con -SelfContained.' }
-    $extra = @('-p:PublishSingleFile=true', '-p:IncludeNativeLibrariesForSelfExtract=true', '-p:EnableCompressionInSingleFile=true', '-p:DebugType=none')
+    # Sin IncludeNativeLibrariesForSelfExtract: las DLL nativas de WPF quedan sueltas junto al .exe en lugar de
+    # extraerse en %TEMP% (que cualquier proceso del usuario puede escribir) desde una app que corre elevada.
+    $extra = @('-p:PublishSingleFile=true', '-p:EnableCompressionInSingleFile=true', '-p:DebugType=none')
 }
 
 dotnet publish (Join-Path $PSScriptRoot 'src\LiberadorOneDrive.App\LiberadorOneDrive.App.csproj') `

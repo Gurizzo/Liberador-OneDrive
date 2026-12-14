@@ -25,6 +25,27 @@ public static class ServicioRegistrado
         return fin > 0 ? texto[..(fin + 4)] : texto;
     }
 
+    /// <summary>
+    /// True si el servicio es el de esta copia de la app: corre la copia protegida de Archivos de programa y
+    /// la carpeta de origen anotada en el registro es la carpeta de esta app.
+    /// </summary>
+    public static bool EsDeEstaCopia(string? rutaRegistrada, string? carpetaDeOrigen, string ejecutableProtegido, string carpetaDeLaApp) =>
+        EsElMismoEjecutable(rutaRegistrada, ejecutableProtegido) && MismaCarpeta(carpetaDeOrigen, carpetaDeLaApp);
+
+    /// <summary>Compara dos carpetas sin distinguir mayúsculas ni la barra final.</summary>
+    public static bool MismaCarpeta(string? a, string? b)
+    {
+        if (string.IsNullOrWhiteSpace(a) || string.IsNullOrWhiteSpace(b)) return false;
+        try
+        {
+            return string.Equals(PathUtil.Normalize(a), PathUtil.Normalize(b), StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     /// <summary>True si el servicio registrado corre exactamente este ejecutable (sin distinguir mayúsculas).</summary>
     public static bool EsElMismoEjecutable(string? rutaRegistrada, string ejecutable)
     {

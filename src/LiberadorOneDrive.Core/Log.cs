@@ -24,6 +24,8 @@ public static class Log
                 try
                 {
                     Directory.CreateDirectory(AppPaths.LogDir);
+                    // Nunca se escribe a través de un enlace (junction o simbólico): podría apuntar a otro archivo.
+                    if (EsEnlace(AppPaths.DataDir) || EsEnlace(AppPaths.LogDir) || EsEnlace(AppPaths.LogFile)) return;
                     var fi = new FileInfo(AppPaths.LogFile);
                     if (fi.Exists && fi.Length > MaxBytes)
                         File.Move(AppPaths.LogFile, Path.ChangeExtension(AppPaths.LogFile, ".old.log"), overwrite: true);
@@ -44,6 +46,9 @@ public static class Log
             }
         }
     }
+
+    private static bool EsEnlace(string ruta) =>
+        (File.Exists(ruta) || Directory.Exists(ruta)) && File.GetAttributes(ruta).HasFlag(FileAttributes.ReparsePoint);
 
     /// <summary>Lee las últimas <paramref name="maxLines"/> líneas del registro.</summary>
     public static string[] Tail(int maxLines)

@@ -11,7 +11,23 @@ public partial class App : Application
         Log.Source = "app";
         DispatcherUnhandledException += OnUnhandled;
 
-        // --servicio detener|iniciar|quitar: lo usa el instalador al actualizar y al desinstalar. Sin ventana.
+        // --borrar-configuracion: lo usa el desinstalador si la persona elige borrar la configuración (la carpeta
+        // de datos es solo para administradores). Sin ventana y sin escribir el registro de actividad.
+        if (e.Args.Any(a => a.Equals("--borrar-configuracion", StringComparison.OrdinalIgnoreCase)))
+        {
+            int codigo;
+            try
+            {
+                codigo = ConfiguracionPropia.Borrar(AppPaths.DataDir) ? 0 : 2;
+            }
+            catch
+            {
+                codigo = 1;
+            }
+            Environment.Exit(codigo);
+        }
+
+        // --servicio detener|iniciar|quitar|actualizar: lo usa el instalador. Sin ventana.
         var indiceServicio = Array.FindIndex(e.Args, a => a.Equals("--servicio", StringComparison.OrdinalIgnoreCase));
         if (indiceServicio >= 0)
         {

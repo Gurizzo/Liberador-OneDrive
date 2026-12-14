@@ -16,6 +16,18 @@ public static class AppPaths
     /// <summary>Subcarpeta (junto a la app) donde se publica el servicio.</summary>
     public const string ServiceSubfolder = "servicio";
 
+    /// <summary>
+    /// Copia del servicio que usa Windows: en Archivos de programa, donde solo escriben los administradores.
+    /// La instala la app (elevada) a partir de la subcarpeta «servicio» que está junto a ella.
+    /// </summary>
+    public static string CarpetaServicioProtegida => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Liberador OneDrive", ServiceSubfolder);
+    public static string EjecutableServicioProtegido => Path.Combine(CarpetaServicioProtegida, ServiceExeName);
+
+    /// <summary>Clave de HKLM donde la app anota desde qué carpeta (qué copia de la app) se instaló el servicio.</summary>
+    public const string ClaveRegistro = @"SOFTWARE\LiberadorOneDrive";
+    public const string ValorCarpetaDeOrigen = "CarpetaDeOrigen";
+
     public static string DataDir { get; private set; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
         "LiberadorOneDrive");

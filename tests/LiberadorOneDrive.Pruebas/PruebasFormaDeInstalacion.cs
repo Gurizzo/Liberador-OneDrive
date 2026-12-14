@@ -27,6 +27,15 @@ public class PruebasFormaDeInstalacion
     }
 
     [TestMethod]
+    [DataRow("1.2.0")]
+    [DataRow("V1.2.0")]
+    [DataRow("v1.2")]
+    [DataRow("v1.2.0.1")]
+    public void UnaEtiquetaQueNoEsVxyzVaALaPagina(string etiqueta) =>
+        Assert.AreEqual("https://github.com/Gurizzo/Liberador-OneDrive/releases/tag/" + etiqueta,
+            Actualizaciones.EnlaceDeDescarga(etiqueta, true));
+
+    [TestMethod]
     [DataRow("v1.2.0-beta")]
     [DataRow("../../evil")]
     [DataRow("v1.2.0/../../x")]
