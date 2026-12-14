@@ -8,3 +8,15 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # La app sigue en .NET 10 (LTS). Las librerías del runtime de .NET
+    # (Microsoft.Extensions.*, System.*, Microsoft.AspNetCore.*) suben de
+    # versión mayor junto con .NET (11 es STS, con soporte más corto), así que
+    # se ignoran los saltos de versión mayor. Siguen llegando los parches y
+    # menores de la 10.x. El cambio a otra LTS se hace a mano, con el SDK.
+    ignore:
+      - dependency-name: "Microsoft.Extensions.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "System.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Microsoft.AspNetCore.*"
+        update-types: ["version-update:semver-major"]

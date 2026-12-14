@@ -25,6 +25,7 @@ App de escritorio (WPF, .NET 10) y servicio de Windows que mueven los clips y ca
 - Los enlaces se abren con la ruta completa de `explorer.exe` (`%WINDIR%\explorer.exe "<url>"`) (`Navegador.AbrirEnlace`): como la app corre elevada, así el navegador no queda con permisos de administrador. Solo acepta `https://`.
 - La versión sale del ensamblado (`<Version>` del `.csproj` de la app); el Acerca de y el aviso la leen de ahí.
 - Los créditos del Acerca de, la sección "Créditos" del README y `THIRD-PARTY-NOTICES.txt` tienen que coincidir.
+- Se sigue en **.NET 10 (LTS)** (decidido el 13/12/2026): no se usan librerías del runtime de .NET 11 (STS). `dependabot.yml` ignora las versiones mayores de `Microsoft.Extensions.*`, `System.*` y `Microsoft.AspNetCore.*`, así que solo llegan los parches de la 10.x. El paso a la próxima LTS se hace a mano (SDK, `TargetFramework`, CI y paquetes juntos).
 
 ## Pendientes
 - El repo no tiene licencia (`LICENSE`): decisión del dueño.
