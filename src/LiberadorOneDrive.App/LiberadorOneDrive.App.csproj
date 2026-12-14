@@ -11,7 +11,11 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>../../assets/app.ico</ApplicationIcon>
     <Product>Liberador OneDrive</Product>
-    <Version>1.0.0</Version>
+    <Company>Gurizzo</Company>
+    <Authors>Gurizzo</Authors>
+    <Copyright>Gurizzo</Copyright>
+    <!-- Único lugar donde se define la versión: la leen el Acerca de, el aviso y armar-release.ps1. -->
+    <Version>1.1.0</Version>
   </PropertyGroup>
 
   <ItemGroup>

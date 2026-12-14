@@ -78,7 +78,7 @@
         <TextBlock Text="Créditos" Style="{StaticResource CardTitle}" Margin="0,4,0,10"/>
         <TextBlock Style="{StaticResource Credito}">
             <Run Text=".NET, WPF y sus librerías" Foreground="{StaticResource Text}" FontWeight="SemiBold"/>
-            <Run Text="(incluye System.ServiceProcess.ServiceController y Microsoft.Extensions.Hosting.WindowsServices; el .zip trae el runtime de .NET) · Microsoft y .NET Foundation · Licencia MIT ·"/>
+            <Run Text="(incluye System.ServiceProcess.ServiceController y Microsoft.Extensions.Hosting.WindowsServices; el instalador y el .zip traen el runtime de .NET) · Microsoft y .NET Foundation · Licencia MIT ·"/>
             <Hyperlink Style="{StaticResource Enlace}" NavigateUri="https://github.com/dotnet/runtime/blob/main/LICENSE.TXT">dotnet/runtime</Hyperlink>
             <Run Text="·"/>
             <Hyperlink Style="{StaticResource Enlace}" NavigateUri="https://github.com/dotnet/wpf/blob/main/LICENSE.TXT">dotnet/wpf</Hyperlink>

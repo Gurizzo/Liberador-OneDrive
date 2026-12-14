@@ -70,10 +70,12 @@ public partial class MainWindow : Window
     private void DescargarVersion_Click(object sender, RoutedEventArgs e)
     {
         if (_versionNueva is null) return;
-        if (Navegador.AbrirEnlace(_versionNueva.Pagina))
+        // La app instalada baja el instalador y la portable el zip (lo decide el marcador del instalador).
+        var descarga = _versionNueva.Descarga(Actualizaciones.EsInstalada(AppContext.BaseDirectory));
+        if (Navegador.AbrirEnlace(descarga))
             AvisoVersion.Visibility = Visibility.Collapsed;
         else
-            ShowFooter("No se pudo abrir el navegador. La versión nueva está en " + _versionNueva.Pagina, warn: true);
+            ShowFooter("No se pudo abrir el navegador. La versión nueva está en " + descarga, warn: true);
     }
 
     private void AhoraNo_Click(object sender, RoutedEventArgs e)

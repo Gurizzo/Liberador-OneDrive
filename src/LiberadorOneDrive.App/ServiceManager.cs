@@ -168,6 +168,42 @@ public static class ServiceManager
     }
 
     /// <summary>
+    /// Órdenes que manda el instalador («LiberadorOneDrive.exe --servicio detener|iniciar|quitar»).
+    /// Windows pide permiso de administrador por el manifiesto de la app. Solo se toca el servicio si
+    /// está registrado con el ejecutable de esta misma carpeta; el de otra copia de la app no se toca.
+    /// Devuelve 0 si salió bien (o no había nada que hacer), 1 si falló, 2 si el servicio es de otra
+    /// carpeta y 3 si la orden no existe.
+    /// </summary>
+    public static int EjecutarOrdenDelInstalador(string orden)
+    {
+        if (orden is not ("detener" or "iniciar" or "quitar")) return 3;
+        try
+        {
+            string? registrada;
+            using (var clave = Microsoft.Win32.Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{AppPaths.ServiceName}"))
+                registrada = clave?.GetValue("ImagePath") as string;
+            if (registrada is null) return 0; // no está instalado
+            if (!ServicioRegistrado.EsElMismoEjecutable(registrada, ServiceExePath))
+            {
+                Log.Warn($"Instalador: el servicio es de otra carpeta ({registrada}); no se toca.");
+                return 2;
+            }
+            switch (orden)
+            {
+                case "detener": Stop(); Log.Info("Instalador: servicio detenido."); break;
+                case "iniciar": Start(); Log.Info("Instalador: servicio iniciado."); break;
+                default: Uninstall(); break;
+            }
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"Instalador: no se pudo {orden} el servicio: {ex.Message}");
+            return 1;
+        }
+    }
+
+    /// <summary>
     /// Crea C:\ProgramData\LiberadorOneDrive y da permiso de modificación a los usuarios
     /// autenticados, para que el servicio pueda escribir aunque se ejecute con otra cuenta.
     /// </summary>

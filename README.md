@@ -13,7 +13,23 @@ Todas las rutas se pueden cambiar desde la app. Las subcarpetas de destino se cr
 
 ## Descargar
 
-En [Releases](../../releases) está el `.zip` listo para usar: descomprímelo y abre `LiberadorOneDrive.exe`. Incluye el runtime de .NET, así que no hace falta instalar nada más.
+En [Releases](../../releases) hay dos formas de bajarla. Las dos incluyen el runtime de .NET, así que no hace falta instalar nada más (Windows 10/11 de 64 bits):
+
+| Archivo | Para qué |
+|---|---|
+| `LiberadorOneDrive-vX.Y.Z-setup.exe` | **Instalador.** Se instala solo para tu usuario, sin permisos de administrador, en `%LOCALAPPDATA%\Programs\Liberador OneDrive`. Deja accesos directos en el menú Inicio y, si quieres, en el escritorio, y se desinstala desde **Configuración > Aplicaciones**. |
+| `LiberadorOneDrive-vX.Y.Z-win-x64.zip` | **Portable.** Descomprímelo en una carpeta fija (por ejemplo `C:\Programas\LiberadorOneDrive`) y abre `LiberadorOneDrive.exe`. |
+
+> **Aviso de Windows SmartScreen:** los archivos no están firmados digitalmente (un certificado cuesta dinero), así que la primera vez Windows puede mostrar «Windows protegió su PC». Toca **Más información** y luego **Ejecutar de todas formas**. Si prefieres comprobar el archivo, compara su SHA-256 con el que figura en las notas del Release (`Get-FileHash <archivo>`).
+
+La app pide permiso de administrador al abrirse porque instala y controla un servicio de Windows; el instalador no.
+
+### Actualizar y desinstalar
+
+- **Actualizar**: instala la versión nueva encima (o reemplaza la carpeta de la portable). La configuración queda igual. Si el servicio está en ejecución desde la carpeta instalada, el instalador lo detiene, actualiza y lo vuelve a iniciar; Windows pide permiso de administrador para cada paso.
+- **Desinstalar** (versión instalada): si el servicio de Windows se instaló desde esa carpeta, el desinstalador lo detiene y lo quita, y para eso Windows pide permiso de administrador. Si no lo das, explica cómo quitarlo a mano (`sc.exe stop LiberadorOneDrive` y `sc.exe delete LiberadorOneDrive` en una terminal de administrador). Un servicio instalado desde otra carpeta (por ejemplo, desde la portable) no se toca.
+- Después pregunta si borrar también la configuración, con **No** por defecto. Si dices que sí, borra solo los archivos propios de la app (ver [Archivos](#archivos)) y nunca tus clips ni capturas ni nada de OneDrive. En una desinstalación silenciosa (`/SILENT`) no borra nada.
+- **Portable**: desde la app, desinstala el servicio y luego borra la carpeta.
 
 ### Probarlo sin tocar nada (modo demo)
 
@@ -44,6 +60,14 @@ dist\servicio\LiberadorOneDrive.Service.exe    <- el servicio: lo instala la app
 
 Usa `.\publish.ps1 -SelfContained` si quieres que funcione en un PC que no tenga .NET 10 instalado.
 
+Para armar los dos archivos del Release (instalador y zip portable) hace falta [Inno Setup 6](https://jrsoftware.org/isinfo.php) (gratis, `winget install JRSoftware.InnoSetup`):
+
+```powershell
+.\armar-release.ps1
+```
+
+Deja en `release\` el `-setup.exe`, el `-win-x64.zip` y muestra el SHA-256 de cada uno. La versión sale del `<Version>` de `src\LiberadorOneDrive.App\LiberadorOneDrive.App.csproj`.
+
 Si abres el `.exe` del servicio con doble clic, no aparece ninguna consola: se abre la aplicación.
 
 > El servicio se registra apuntando a `dist\servicio\LiberadorOneDrive.Service.exe`. Si mueves la carpeta `dist`, primero desinstala el servicio y luego vuelve a instalarlo.
@@ -71,7 +95,7 @@ Si abres el `.exe` del servicio con doble clic, no aparece ninguna consola: se a
 ### Acerca de y aviso de versión nueva
 
 - **Acerca de** (botón arriba a la derecha): nombre y versión de la app, autor, enlaces al [portfolio](https://gurizzo.github.io/Portfolio/) y a este repo, y los créditos de lo que es de terceros.
-- **Aviso de versión nueva** (en las versiones posteriores a la 1.0.0): al abrir la ventana, como mucho una vez por día, la app mira si hay un Release más nuevo. Si lo hay, muestra un aviso con **Descargar** (abre la página del Release en el navegador) y **Ahora no** (no vuelve a avisar de esa versión). Nunca descarga ni instala nada sola.
+- **Aviso de versión nueva** (en las versiones posteriores a la 1.0.0): al abrir la ventana, como mucho una vez por día, la app mira si hay un Release más nuevo. Si lo hay, muestra un aviso con **Descargar** (abre en el navegador el archivo que corresponde: el instalador si la app se instaló con él, el zip si es la portable) y **Ahora no** (no vuelve a avisar de esa versión). Nunca descarga ni instala nada sola.
 
 ## Cosas a tener en cuenta
 
@@ -90,7 +114,8 @@ Si abres el `.exe` del servicio con doble clic, no aparece ninguna consola: se a
 
 - Configuración: `C:\ProgramData\LiberadorOneDrive\settings.json`
 - Estado del servicio: `C:\ProgramData\LiberadorOneDrive\status.json`
-- Registro: `C:\ProgramData\LiberadorOneDrive\logs\actividad.log` (también visible en la app)
+- Registro: `C:\ProgramData\LiberadorOneDrive\logs\actividad.log` y `actividad.old.log` (también visible en la app)
+- Marcador de instalación: `instalado.txt` junto a `LiberadorOneDrive.exe` (lo deja el instalador; la portable no lo tiene). Solo sirve para que el aviso de versión nueva ofrezca el instalador.
 - Aviso de versión nueva: `%LOCALAPPDATA%\LiberadorOneDrive\actualizaciones.json` (por usuario: la fecha de la última consulta y la versión a la que se le dijo «Ahora no»). En modo demo va dentro de la carpeta de la demo.
 
 ## Estructura
@@ -100,6 +125,8 @@ src/LiberadorOneDrive.Core      Configuración, registro, lógica de movimiento 
 src/LiberadorOneDrive.Service   Servicio de Windows (Worker Service). "--once" ejecuta un ciclo y termina
 src/LiberadorOneDrive.App       App de escritorio WPF (tema oscuro), instalación del servicio y ventana Acerca de
 tests/LiberadorOneDrive.Pruebas Pruebas unitarias (MSTest)
+instalador/                     Instalador de Inno Setup (LiberadorOneDrive.iss) y el marcador instalado.txt
+armar-release.ps1               Arma el instalador y el zip portable del Release
 assets/                         Icono (app.ico) compartido por la app y el servicio; se regenera con generar-icono.ps1
 docs/demo.gif                   Demostración, grabada con tools/grabar-demo.ps1 (modo --demo + UI Automation + ffmpeg)
 ```
@@ -108,10 +135,11 @@ docs/demo.gif                   Demostración, grabada con tools/grabar-demo.ps1
 
 Lo mismo que muestra la ventana **Acerca de**:
 
-- **.NET, WPF y sus librerías** (incluye `System.ServiceProcess.ServiceController` y `Microsoft.Extensions.Hosting.WindowsServices`; el `.zip` trae el runtime de .NET): Microsoft y .NET Foundation, licencia MIT ([dotnet/runtime](https://github.com/dotnet/runtime/blob/main/LICENSE.TXT), [dotnet/wpf](https://github.com/dotnet/wpf/blob/main/LICENSE.TXT)).
+- **.NET, WPF y sus librerías** (incluye `System.ServiceProcess.ServiceController` y `Microsoft.Extensions.Hosting.WindowsServices`; el instalador y el `.zip` traen el runtime de .NET): Microsoft y .NET Foundation, licencia MIT ([dotnet/runtime](https://github.com/dotnet/runtime/blob/main/LICENSE.TXT), [dotnet/wpf](https://github.com/dotnet/wpf/blob/main/LICENSE.TXT)).
 - **Fuentes e íconos de Windows** (Segoe UI, Segoe Fluent Icons, Cascadia Mono, Consolas): Microsoft. Se usan las que ya trae Windows; no se incluyen en la app.
 - **Ícono de la app**: diseño propio de Gurizzo, generado con `assets/generar-icono.ps1`.
 - Los textos de las licencias van en `THIRD-PARTY-NOTICES.txt`, que `publish.ps1` copia junto a la app.
+- Solo para armar el instalador (no va en la app): [Inno Setup](https://jrsoftware.org/isinfo.php), Jordan Russell y Martijn Laan, [licencia de Inno Setup](https://jrsoftware.org/files/is/license.txt) (gratuita, también para uso comercial). El instalador y el desinstalador que genera son de Inno Setup.
 - Solo para las pruebas (no va en la app): [MSTest](https://github.com/microsoft/testfx), Microsoft, licencia MIT.
 
 Autor: Gurizzo · [Portfolio](https://gurizzo.github.io/Portfolio/)

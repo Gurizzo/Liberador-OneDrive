@@ -11,6 +11,15 @@ public partial class App : Application
         Log.Source = "app";
         DispatcherUnhandledException += OnUnhandled;
 
+        // --servicio detener|iniciar|quitar: lo usa el instalador al actualizar y al desinstalar. Sin ventana.
+        var indiceServicio = Array.FindIndex(e.Args, a => a.Equals("--servicio", StringComparison.OrdinalIgnoreCase));
+        if (indiceServicio >= 0)
+        {
+            Log.Source = "instalador";
+            var orden = indiceServicio + 1 < e.Args.Length ? e.Args[indiceServicio + 1].ToLowerInvariant() : "";
+            Environment.Exit(ServiceManager.EjecutarOrdenDelInstalador(orden));
+        }
+
         // --demo [carpeta]: modo demostración aislado (sin servicio real ni configuración real).
         var demoIndex = Array.FindIndex(e.Args, a => a.Equals("--demo", StringComparison.OrdinalIgnoreCase));
         if (demoIndex >= 0)
