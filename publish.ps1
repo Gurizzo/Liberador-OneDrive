@@ -35,13 +35,35 @@ if ($UnArchivo) {
     $extra = @('-p:PublishSingleFile=true', '-p:EnableCompressionInSingleFile=true', '-p:DebugType=none')
 }
 
-dotnet publish (Join-Path $PSScriptRoot 'src\LiberadorOneDrive.App\LiberadorOneDrive.App.csproj') `
-    -c Release -r win-x64 --self-contained $sc -o $Output @extra
-if ($LASTEXITCODE -ne 0) { throw 'Falló la publicación de la aplicación' }
+# Primero el servicio: su huella (SHA-256 de todos sus archivos) se graba en la app, que la comprueba antes de
+# copiarlo a Archivos de programa. Tiene que dar lo mismo que CopiaDelServicio.Huella.
+function Get-HuellaDeCarpeta([string]$Carpeta) {
+    $raiz = [IO.Path]::GetFullPath($Carpeta).TrimEnd('\') + '\'
+    $lineas = Get-ChildItem -LiteralPath $Carpeta -Recurse -File -Force |
+        Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not $_.LinkTarget } |
+        ForEach-Object {
+            $relativa = $_.FullName.Substring($raiz.Length).Replace('\', '/').ToLowerInvariant()
+            $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$relativa`t$hash`n"
+        }
+    $lineas = [string[]]@($lineas)
+    [Array]::Sort($lineas, [StringComparer]::Ordinal)
+    $bytes = [Text.UTF8Encoding]::new($false).GetBytes([string]::Concat($lineas))
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return ([BitConverter]::ToString($sha.ComputeHash($bytes)) -replace '-', '').ToLowerInvariant() }
+    finally { $sha.Dispose() }
+}
 
+$carpetaServicio = Join-Path $Output 'servicio'
 dotnet publish (Join-Path $PSScriptRoot 'src\LiberadorOneDrive.Service\LiberadorOneDrive.Service.csproj') `
-    -c Release -r win-x64 --self-contained $sc -o (Join-Path $Output 'servicio') @extra
+    -c Release -r win-x64 --self-contained $sc -o $carpetaServicio @extra
 if ($LASTEXITCODE -ne 0) { throw 'Falló la publicación del servicio' }
+$huella = Get-HuellaDeCarpeta $carpetaServicio
+Write-Host "Huella del servicio: $huella"
+
+dotnet publish (Join-Path $PSScriptRoot 'src\LiberadorOneDrive.App\LiberadorOneDrive.App.csproj') `
+    -c Release -r win-x64 --self-contained $sc -o $Output "-p:HuellaDelServicio=$huella" @extra
+if ($LASTEXITCODE -ne 0) { throw 'Falló la publicación de la aplicación' }
 
 # Avisos de terceros (licencias MIT de .NET y WPF), coherentes con la ventana «Acerca de».
 Copy-Item (Join-Path $PSScriptRoot 'THIRD-PARTY-NOTICES.txt') $Output -Force

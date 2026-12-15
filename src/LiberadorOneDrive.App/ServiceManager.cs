@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -50,7 +51,7 @@ public static class ServiceManager
 
     public static string? GetAccount()
     {
-        if (DemoMode.Enabled) return "LocalSystem (simulado)";
+        if (DemoMode.Enabled) return CuentaVirtual.Nombre(AppPaths.ServiceName) + " (simulado)";
         try
         {
             using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{AppPaths.ServiceName}");
@@ -62,20 +63,24 @@ public static class ServiceManager
         }
     }
 
-    /// <summary>Instala el servicio. Si <paramref name="account"/> es null se usa LocalSystem.</summary>
-    public static void Install(string? account, string? password)
+    /// <summary>
+    /// Instala el servicio. Si <paramref name="account"/> es null usa la cuenta virtual «NT SERVICE\LiberadorOneDrive»
+    /// (sin contraseña, solo escribe donde se le da permiso). Devuelve avisos para mostrar (carpetas sin permiso).
+    /// </summary>
+    public static IReadOnlyList<string> Install(string? account, string? password)
     {
         if (DemoMode.Enabled)
         {
             Thread.Sleep(900);
             DemoMode.State = ServiceState.Detenido;
-            Log.Info("Servicio instalado (simulado, cuenta: LocalSystem).");
-            return;
+            Log.Info($"Servicio instalado (simulado, cuenta: {CuentaVirtual.Nombre(AppPaths.ServiceName)}).");
+            return [];
         }
 
         if (!File.Exists(ServiceExePath))
             throw new FileNotFoundException($"No se encontró {AppPaths.ServiceExeName} junto a la aplicación.", ServiceExePath);
 
+        SecurityIdentifier sidDelServicio;
         if (!string.IsNullOrWhiteSpace(account))
         {
             account = NormalizeAccount(account);
@@ -83,18 +88,19 @@ public static class ServiceManager
             // Se comprueba la contraseña ANTES de crear el servicio, con el mismo tipo de
             // inicio de sesión que usará Windows para arrancarlo.
             ValidateCredentials(account, password ?? "");
+            sidDelServicio = SidDeCuenta(account) ?? throw new InvalidOperationException(
+                "Esa cuenta es la del sistema: deja la casilla sin marcar para usar la cuenta propia del servicio.");
         }
         else
         {
-            account = null;
+            account = CuentaVirtual.Nombre(AppPaths.ServiceName);
             password = null;
+            sidDelServicio = CuentaVirtual.Sid(AppPaths.ServiceName);
         }
-
-        EnsureDataDirAccess(account ?? "LocalSystem");
 
         // Windows ejecuta una copia en Archivos de programa, donde solo escriben los administradores:
         // la carpeta de la app (por usuario o portable) la puede cambiar cualquiera que use la cuenta.
-        var copiados = CopiaDelServicio.Copiar(Path.GetDirectoryName(ServiceExePath)!, AppPaths.CarpetaServicioProtegida);
+        var copiados = CopiarServicio();
         AnotarCarpetaDeOrigen();
         Log.Info($"Servicio copiado a {AppPaths.CarpetaServicioProtegida} ({copiados} archivo(s), SHA-256 verificado).");
 
@@ -116,6 +122,9 @@ public static class ServiceManager
             {
                 var desc = new Native.SERVICE_DESCRIPTION { lpDescription = AppPaths.ServiceDescription };
                 Native.ChangeServiceConfig2(svc, Native.SERVICE_CONFIG_DESCRIPTION, ref desc);
+                // SID propio del servicio (lo necesita la cuenta virtual para los permisos).
+                var sidInfo = new Native.SERVICE_SID_INFO { dwServiceSidType = Native.SERVICE_SID_TYPE_UNRESTRICTED };
+                Native.ChangeServiceConfig2(svc, Native.SERVICE_CONFIG_SERVICE_SID_INFO, ref sidInfo);
             }
             finally
             {
@@ -129,7 +138,201 @@ public static class ServiceManager
 
         // Reiniciar automáticamente si el servicio falla.
         RunSc($"failure {AppPaths.ServiceName} reset= 86400 actions= restart/60000/restart/60000/restart/300000");
-        Log.Info($"Servicio instalado (cuenta: {account ?? "LocalSystem"}).");
+        Log.Info($"Servicio instalado (cuenta: {account}).");
+
+        // Permisos: lectura de la configuración, escritura solo en status.json, logs y las carpetas elegidas.
+        EnsureDataDirAccess(sidDelServicio);
+        return AplicarPermisosDeCarpetas(SettingsStore.Load(), sidDelServicio);
+    }
+
+    /// <summary>
+    /// Quita el servicio que haya (por ejemplo el de la v1.0.0, que corría como LocalSystem desde la carpeta de la
+    /// app) y lo vuelve a instalar con la cuenta virtual (o la cuenta indicada) desde la copia protegida.
+    /// </summary>
+    public static IReadOnlyList<string> Reinstalar(string? account, string? password)
+    {
+        // Con otra cuenta, la contraseña se comprueba antes de quitar el servicio que funciona.
+        if (!string.IsNullOrWhiteSpace(account)) TestCredentials(account, password ?? "");
+        Uninstall();
+        // «sc delete» deja el servicio marcado para borrar hasta que se cierran sus handles.
+        for (var i = 0; i < 60 && RutaRegistrada() is not null; i++) Thread.Sleep(250);
+        if (RutaRegistrada() is not null)
+            throw new InvalidOperationException("Windows todavía no terminó de quitar el servicio anterior. " +
+                "Cierra «Servicios» (services.msc) si está abierto y vuelve a intentarlo.");
+        var avisos = Install(account, password);
+        Start();
+        return avisos;
+    }
+
+    /// <summary>
+    /// True si el servicio instalado es de una versión anterior: corre desde una carpeta que no es la protegida
+    /// o como LocalSystem. Hay que reinstalarlo («Reinstalar servicio»).
+    /// </summary>
+    public static bool NecesitaReinstalar()
+    {
+        if (DemoMode.Enabled) return false;
+        if (EsServicioSinProteger()) return true;
+        var cuenta = GetAccount();
+        return cuenta is not null && EsCuentaDelSistema(cuenta);
+    }
+
+    private static bool EsCuentaDelSistema(string cuenta) =>
+        cuenta.Trim() is var c && (c.Equals("LocalSystem", StringComparison.OrdinalIgnoreCase) ||
+                                   c.Equals(@".\LocalSystem", StringComparison.OrdinalIgnoreCase) ||
+                                   c.Equals(@"NT AUTHORITY\SYSTEM", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>SID de la cuenta del servicio, o null si es LocalSystem (no necesita permisos extra).</summary>
+    private static SecurityIdentifier? SidDeCuenta(string? cuenta)
+    {
+        if (string.IsNullOrWhiteSpace(cuenta) || EsCuentaDelSistema(cuenta)) return null;
+        if (CuentaVirtual.Es(cuenta, AppPaths.ServiceName)) return CuentaVirtual.Sid(AppPaths.ServiceName);
+        var nombre = NormalizeAccount(cuenta);
+        if (nombre.StartsWith(@".", StringComparison.Ordinal)) nombre = Environment.MachineName + nombre[1..];
+        var sid = (SecurityIdentifier)new NTAccount(nombre).Translate(typeof(SecurityIdentifier));
+        return PermisosDeDatos.EsDelSistema(sid) ? null : sid;
+    }
+
+    /// <summary>SID de la cuenta con la que está instalado el servicio (null si no está o es LocalSystem).</summary>
+    public static SecurityIdentifier? SidDelServicioInstalado()
+    {
+        try
+        {
+            return SidDeCuenta(GetAccount());
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("No se pudo leer la cuenta del servicio: " + ex.Message);
+            return null;
+        }
+    }
+
+    /// <summary>Huella SHA-256 de los archivos del servicio, grabada en la app al compilar (publish.ps1).</summary>
+    private static string? HuellaEsperada() =>
+        typeof(ServiceManager).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .FirstOrDefault(a => a.Key == "HuellaDelServicio")?.Value is { Length: > 0 } huella ? huella : null;
+
+    private static int CopiarServicio()
+    {
+        var huella = HuellaEsperada();
+        if (huella is null)
+            Log.Warn("Esta compilación no trae la huella del servicio (no se armó con publish.ps1): solo se verifica la copia.");
+        return CopiaDelServicio.Copiar(Path.GetDirectoryName(ServiceExePath)!, AppPaths.CarpetaServicioProtegida, huella);
+    }
+
+    /// <summary>
+    /// Da a la cuenta del servicio permiso «Modificar» en las carpetas de origen y destino de la configuración y se
+    /// lo quita a las que ya no se usan (las anota en HKLM\SOFTWARE\LiberadorOneDrive). Si el destino no existe, lo
+    /// crea con permisos propios. Con LocalSystem no hace nada. Devuelve avisos para mostrar.
+    /// </summary>
+    public static IReadOnlyList<string> AplicarPermisosDeCarpetas(Settings settings, SecurityIdentifier? sid)
+    {
+        var avisos = new List<string>();
+        if (DemoMode.Enabled || sid is null) return avisos;
+
+        var carpetas = new List<string>();
+        void Sumar(bool activa, string ruta)
+        {
+            if (!activa || !RutasProtegidas.FormaValida(ruta?.Trim())) return;
+            var normal = PathUtil.Normalize(ruta!);
+            if (!carpetas.Contains(normal, StringComparer.OrdinalIgnoreCase)) carpetas.Add(normal);
+        }
+        Sumar(settings.MoveVideos, settings.VideosSource);
+        Sumar(settings.MoveImages, settings.ImagesSource);
+        Sumar(true, settings.Destination);
+
+        if (RutasProtegidas.FormaValida(settings.Destination?.Trim()) && !Directory.Exists(settings.Destination))
+        {
+            try
+            {
+                using var yo = WindowsIdentity.GetCurrent();
+                if (PermisosDeCarpetas.CrearDestino(settings.Destination!.Trim(), sid, yo.User!))
+                    Log.Info($"Carpeta de destino creada con permisos propios: {settings.Destination}");
+            }
+            catch (Exception ex)
+            {
+                avisos.Add($"No se pudo crear la carpeta de destino {settings.Destination}: {ex.Message}");
+            }
+        }
+
+        var concedidas = new List<string>();
+        foreach (var carpeta in carpetas)
+        {
+            try
+            {
+                if (!Directory.Exists(carpeta))
+                {
+                    avisos.Add($"La carpeta {carpeta} no existe: el servicio tendrá permiso cuando exista y guardes la configuración.");
+                    continue;
+                }
+                if (PermisosDeCarpetas.Conceder(carpeta, sid)) Log.Info($"Permiso «Modificar» para el servicio en {carpeta}.");
+                concedidas.Add(carpeta);
+            }
+            catch (Exception ex)
+            {
+                avisos.Add($"No se pudo dar permiso al servicio en {carpeta}: {ex.Message}");
+            }
+        }
+
+        var (anteriores, sidAnterior) = LeerCarpetasConPermiso();
+        foreach (var anterior in anteriores)
+        {
+            var mismaCuenta = sidAnterior is not null && sidAnterior.Equals(sid);
+            if (mismaCuenta && concedidas.Contains(anterior, StringComparer.OrdinalIgnoreCase)) continue;
+            try
+            {
+                if (sidAnterior is not null && PermisosDeCarpetas.Quitar(anterior, sidAnterior))
+                    Log.Info($"Se quitó el permiso del servicio en {anterior} (ya no se usa).");
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"No se pudo quitar el permiso del servicio en {anterior}: {ex.Message}");
+                if (mismaCuenta) concedidas.Add(anterior); // se vuelve a intentar la próxima vez
+            }
+        }
+        AnotarCarpetasConPermiso(concedidas, sid);
+        foreach (var aviso in avisos) Log.Warn(aviso);
+        return avisos;
+    }
+
+    /// <summary>Quita el permiso del servicio en todas las carpetas donde la app lo puso (al desinstalar).</summary>
+    private static void QuitarPermisosDeCarpetas()
+    {
+        var (anteriores, sid) = LeerCarpetasConPermiso();
+        if (sid is null) return;
+        foreach (var carpeta in anteriores)
+        {
+            try
+            {
+                if (PermisosDeCarpetas.Quitar(carpeta, sid)) Log.Info($"Se quitó el permiso del servicio en {carpeta}.");
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"No se pudo quitar el permiso del servicio en {carpeta}: {ex.Message}");
+            }
+        }
+    }
+
+    private static (List<string> Carpetas, SecurityIdentifier? Sid) LeerCarpetasConPermiso()
+    {
+        using var clave = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(AppPaths.ClaveRegistro);
+        var carpetas = (clave?.GetValue(AppPaths.ValorCarpetasConPermiso) as string[])?.ToList() ?? [];
+        SecurityIdentifier? sid = null;
+        try
+        {
+            if (clave?.GetValue(AppPaths.ValorCuentaConPermiso) is string texto) sid = new SecurityIdentifier(texto);
+        }
+        catch
+        {
+            // valor dañado: no se quita nada
+        }
+        return (carpetas, sid);
+    }
+
+    private static void AnotarCarpetasConPermiso(List<string> carpetas, SecurityIdentifier sid)
+    {
+        using var clave = Microsoft.Win32.Registry.LocalMachine.CreateSubKey(AppPaths.ClaveRegistro);
+        clave.SetValue(AppPaths.ValorCarpetasConPermiso, carpetas.ToArray(), Microsoft.Win32.RegistryValueKind.MultiString);
+        clave.SetValue(AppPaths.ValorCuentaConPermiso, sid.Value);
     }
 
     public static void Start()
@@ -174,14 +377,30 @@ public static class ServiceManager
         Stop();
         RunSc($"delete {AppPaths.ServiceName}");
         Log.Info("Servicio desinstalado.");
+        // Cada paso por separado: que falle uno no deja sin hacer los demás.
+        try
+        {
+            QuitarPermisosDeCarpetas();
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("No se pudieron quitar los permisos del servicio en las carpetas: " + ex.Message);
+        }
         try
         {
             CopiaDelServicio.Borrar(AppPaths.CarpetaServicioProtegida);
-            Microsoft.Win32.Registry.LocalMachine.DeleteSubKeyTree(AppPaths.ClaveRegistro, throwOnMissingSubKey: false);
         }
         catch (Exception ex)
         {
             Log.Warn($"No se pudo borrar la copia del servicio en {AppPaths.CarpetaServicioProtegida}: {ex.Message}");
+        }
+        try
+        {
+            Microsoft.Win32.Registry.LocalMachine.DeleteSubKeyTree(AppPaths.ClaveRegistro, throwOnMissingSubKey: false);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"No se pudo borrar la clave HKLM\\{AppPaths.ClaveRegistro}: {ex.Message}");
         }
     }
 
@@ -190,8 +409,10 @@ public static class ServiceManager
     {
         var estabaEnMarcha = GetState() == ServiceState.EnEjecucion;
         Stop();
-        var copiados = CopiaDelServicio.Copiar(Path.GetDirectoryName(ServiceExePath)!, AppPaths.CarpetaServicioProtegida);
-        EnsureDataDirAccess();
+        var copiados = CopiarServicio();
+        var sid = SidDelServicioInstalado();
+        EnsureDataDirAccess(sid);
+        AplicarPermisosDeCarpetas(SettingsStore.Load(), sid);
         Log.Info($"Servicio actualizado en {AppPaths.CarpetaServicioProtegida} ({copiados} archivo(s), SHA-256 verificado).");
         if (estabaEnMarcha) Start();
     }
@@ -270,24 +491,18 @@ public static class ServiceManager
     }
 
     /// <summary>
-    /// Crea C:\ProgramData\LiberadorOneDrive con permisos cerrados: SYSTEM y Administradores con control total,
-    /// la cuenta del servicio (si es otra) con modificación y el resto solo lectura. Quita el permiso de
-    /// modificación para todos los usuarios que ponía la v1.0.0. <paramref name="cuentaDelServicio"/> null =
-    /// la cuenta con la que está instalado el servicio ahora.
+    /// Deja C:\ProgramData\LiberadorOneDrive con permisos cerrados (<see cref="PermisosDeDatos"/>): SYSTEM y
+    /// Administradores con control total, el resto y la cuenta del servicio solo lectura, y el servicio con
+    /// «Modificar» solo en status.json y logs. Quita el permiso de modificación para todos los usuarios que ponía
+    /// la v1.0.0.
     /// </summary>
-    public static void EnsureDataDirAccess(string? cuentaDelServicio = null)
+    public static void EnsureDataDirAccess() => EnsureDataDirAccess(SidDelServicioInstalado());
+
+    public static void EnsureDataDirAccess(SecurityIdentifier? sid)
     {
         if (DemoMode.Enabled) return;
         try
         {
-            cuentaDelServicio ??= GetAccount();
-            SecurityIdentifier? sid = null;
-            if (!string.IsNullOrWhiteSpace(cuentaDelServicio) && !cuentaDelServicio.Equals("LocalSystem", StringComparison.OrdinalIgnoreCase))
-            {
-                var nombre = NormalizeAccount(cuentaDelServicio);
-                if (nombre.StartsWith(@".\", StringComparison.Ordinal)) nombre = Environment.MachineName + nombre[1..];
-                sid = (SecurityIdentifier)new NTAccount(nombre).Translate(typeof(SecurityIdentifier));
-            }
             PermisosDeDatos.Proteger(AppPaths.DataDir, sid);
         }
         catch (Exception ex)
@@ -428,6 +643,8 @@ public static class ServiceManager
         public const uint SERVICE_AUTO_START = 0x2;
         public const uint SERVICE_ERROR_NORMAL = 0x1;
         public const uint SERVICE_CONFIG_DESCRIPTION = 1;
+        public const uint SERVICE_CONFIG_SERVICE_SID_INFO = 5;
+        public const uint SERVICE_SID_TYPE_UNRESTRICTED = 1;
         public const int ERROR_SERVICE_EXISTS = 1073;
         public const uint POLICY_CREATE_ACCOUNT = 0x10;
         public const uint POLICY_LOOKUP_NAMES = 0x800;
@@ -436,6 +653,12 @@ public static class ServiceManager
         public struct SERVICE_DESCRIPTION
         {
             public string lpDescription;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct SERVICE_SID_INFO
+        {
+            public uint dwServiceSidType;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -467,6 +690,9 @@ public static class ServiceManager
 
         [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         public static extern bool ChangeServiceConfig2(IntPtr service, uint infoLevel, ref SERVICE_DESCRIPTION info);
+
+        [DllImport("advapi32.dll", SetLastError = true, EntryPoint = "ChangeServiceConfig2W")]
+        public static extern bool ChangeServiceConfig2(IntPtr service, uint infoLevel, ref SERVICE_SID_INFO info);
 
         [DllImport("advapi32.dll", SetLastError = true)]
         public static extern bool CloseServiceHandle(IntPtr handle);

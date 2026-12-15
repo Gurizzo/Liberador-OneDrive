@@ -18,6 +18,11 @@
     <Version>1.1.0</Version>
   </PropertyGroup>
 
+  <!-- publish.ps1 pasa la huella (SHA-256) de los archivos del servicio; la app la comprueba antes de copiarlo. -->
+  <ItemGroup Condition="'$(HuellaDelServicio)' != ''">
+    <AssemblyMetadata Include="HuellaDelServicio" Value="$(HuellaDelServicio)" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.16" />
   </ItemGroup>

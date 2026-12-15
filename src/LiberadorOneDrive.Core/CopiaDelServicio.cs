@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text;
 
 namespace LiberadorOneDrive.Core;
 
@@ -8,23 +9,32 @@ namespace LiberadorOneDrive.Core;
 /// </summary>
 public static class CopiaDelServicio
 {
-    /// <summary>Copia todos los archivos de <paramref name="origen"/> a <paramref name="destino"/>. Devuelve cuántos copió.</summary>
-    public static int Copiar(string origen, string destino)
+    /// <summary>
+    /// Copia todos los archivos de <paramref name="origen"/> a <paramref name="destino"/> y borra del destino los
+    /// que ya no están en el origen. Si se indica <paramref name="huellaEsperada"/> (la que se grabó en la app al
+    /// compilar), el origen tiene que tenerla: si alguien cambió los archivos del servicio, no se copia nada.
+    /// Devuelve cuántos archivos copió.
+    /// </summary>
+    public static int Copiar(string origen, string destino, string? huellaEsperada = null)
     {
         if (!Directory.Exists(origen))
             throw new DirectoryNotFoundException($"No se encontró la carpeta del servicio: {origen}");
         if (Enlaces.TieneEnlace(origen) || Enlaces.TieneEnlace(destino))
             throw new IOException("La carpeta del servicio es un enlace o está dentro de uno: no se copia.");
 
-        var archivos = Directory.EnumerateFiles(origen, "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0 })
-            .Where(a => !Enlaces.EsEnlace(a))
-            .ToList();
+        var archivos = ArchivosDe(origen);
         if (archivos.Count == 0) throw new FileNotFoundException($"La carpeta del servicio está vacía: {origen}");
+        var huella = Huella(origen);
+        if (huellaEsperada is not null && !string.Equals(huella, huellaEsperada, StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Los archivos del servicio que están junto a la app no son los de esta versión " +
+                                  "(no coincide su SHA-256): no se instalan. Vuelve a descargar la app.");
 
         Directory.CreateDirectory(destino);
+        var relativos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var archivo in archivos)
         {
             var relativo = Path.GetRelativePath(origen, archivo);
+            relativos.Add(relativo);
             var copia = Path.Combine(destino, relativo);
             Directory.CreateDirectory(Path.GetDirectoryName(copia)!);
             if (Enlaces.EsEnlace(copia)) File.Delete(copia); // se borra el enlace, nunca su destino
@@ -32,7 +42,34 @@ public static class CopiaDelServicio
             if (!MismoContenido(archivo, copia))
                 throw new IOException($"La copia de {relativo} no coincide con el original (SHA-256).");
         }
+
+        // Lo que quedó de una versión anterior y ya no viene con el servicio se borra.
+        foreach (var viejo in Directory.EnumerateFiles(destino, "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0 }).ToList())
+            if (!relativos.Contains(Path.GetRelativePath(destino, viejo)))
+                File.Delete(viejo);
+
+        if (!string.Equals(Huella(destino), huella, StringComparison.Ordinal))
+            throw new IOException("La copia del servicio no quedó igual al original (SHA-256).");
         return archivos.Count;
+    }
+
+    private static List<string> ArchivosDe(string carpeta) =>
+        Directory.EnumerateFiles(carpeta, "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0 })
+            .Where(a => !Enlaces.EsEnlace(a))
+            .ToList();
+
+    /// <summary>
+    /// Huella de una carpeta: SHA-256 (en hexadecimal, minúsculas) del texto «ruta relativa en minúsculas con /»,
+    /// un tabulador, el SHA-256 del archivo y un salto de línea (\n), por cada archivo, ordenados por ruta.
+    /// publish.ps1 calcula la misma y la graba en la app (HuellaDelServicio).
+    /// </summary>
+    public static string Huella(string carpeta)
+    {
+        var lineas = ArchivosDe(carpeta)
+            .Select(a => (Ruta: Path.GetRelativePath(carpeta, a).Replace('\\', '/').ToLowerInvariant(), Archivo: a))
+            .OrderBy(x => x.Ruta, StringComparer.Ordinal)
+            .Select(x => $"{x.Ruta}\t{Convert.ToHexStringLower(Sha256(x.Archivo))}\n");
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Concat(lineas))));
     }
 
     /// <summary>True si los dos archivos tienen el mismo SHA-256.</summary>

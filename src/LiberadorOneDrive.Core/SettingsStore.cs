@@ -71,12 +71,18 @@ public static class StatusStore
         return new ServiceStatus();
     }
 
+    /// <summary>
+    /// Escribe status.json en el mismo archivo (sin .tmp): la cuenta del servicio solo puede modificar ese archivo,
+    /// no crear otros en la carpeta principal. Quien lo lee a mitad de escritura reintenta en el próximo refresco.
+    /// </summary>
     public static void Save(ServiceStatus status)
     {
         try
         {
-            Directory.CreateDirectory(AppPaths.DataDir);
-            AtomicFile.WriteAllText(AppPaths.StatusFile, JsonSerializer.Serialize(status, SettingsStore.JsonOptions));
+            var bytes = new UTF8Encoding(false).GetBytes(JsonSerializer.Serialize(status, SettingsStore.JsonOptions));
+            using var fs = new FileStream(AppPaths.StatusFile, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+            fs.Write(bytes, 0, bytes.Length);
+            fs.SetLength(bytes.Length);
         }
         catch
         {

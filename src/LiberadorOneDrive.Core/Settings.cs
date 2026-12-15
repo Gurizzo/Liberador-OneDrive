@@ -72,6 +72,8 @@ public sealed class Settings
             errors.Add("Activa al menos una carpeta de origen (vídeos o imágenes).");
         if (string.IsNullOrWhiteSpace(Destination) || !Path.IsPathFullyQualified(Destination))
             errors.Add("La carpeta de destino debe ser una ruta completa (por ejemplo E:\\xbox multimedia).");
+        else if (!RutasProtegidas.FormaValida(Destination.Trim()))
+            errors.Add(FormaNoValida("de destino"));
         else if (RutasProtegidas.EsProtegida(Destination))
             errors.Add("La carpeta de destino no puede estar dentro de Windows, Archivos de programa ni ProgramData.");
         if (IntervalValue < 1)
@@ -99,6 +101,11 @@ public sealed class Settings
             errors.Add($"La carpeta de {label} debe ser una ruta completa.");
             return;
         }
+        if (!RutasProtegidas.FormaValida(source.Trim()))
+        {
+            errors.Add(FormaNoValida($"de {label}"));
+            return;
+        }
         if (RutasProtegidas.EsProtegida(source))
             errors.Add($"La carpeta de {label} no puede estar dentro de Windows, Archivos de programa ni ProgramData.");
         if (string.IsNullOrWhiteSpace(Destination) || !Path.IsPathFullyQualified(Destination)) return;
@@ -108,6 +115,9 @@ public sealed class Settings
         if (PathUtil.IsSameOrInside(source, Destination))
             errors.Add($"La carpeta de {label} no puede estar dentro del destino.");
     }
+
+    private static string FormaNoValida(string cual) =>
+        $"La carpeta {cual} tiene que estar en un disco de este equipo, con la forma X:\\carpeta (sin rutas de red ni \\\\?\\, y sin «:» después de la unidad).";
 
     private static void CheckFolderName(string name, string label, List<string> errors)
     {

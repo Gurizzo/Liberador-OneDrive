@@ -283,7 +283,7 @@
                         <StackPanel x:Name="InstallPanel" Margin="0,14,0,0">
                             <Border Background="{StaticResource AccentSoft}" BorderBrush="#402FBF5B" BorderThickness="1" CornerRadius="8" Padding="12,10">
                                 <TextBlock Style="{StaticResource Hint}" Foreground="{StaticResource Text}"
-                                           Text="Se instalará con la cuenta del sistema: no necesita contraseña ni PIN. OneDrive descarga los archivos en tu sesión y el servicio los mueve cuando ya están en el disco."/>
+                                           Text="Se instalará con su propia cuenta (NT SERVICE\LiberadorOneDrive): no necesita contraseña ni PIN y solo puede escribir en tus carpetas de origen y destino. OneDrive descarga los archivos en tu sesión y el servicio los mueve cuando ya están en el disco."/>
                             </Border>
                             <CheckBox x:Name="UseAccountCheck" Content="Usar otra cuenta con contraseña (avanzado)" Margin="0,12,0,0"
                                       IsChecked="False"/>
@@ -322,6 +322,9 @@
                             <Button x:Name="StartButton" Content="&#x25B6;  Iniciar" Margin="0,0,5,0" Click="Start_Click"/>
                             <Button x:Name="StopButton" Content="&#x25A0;  Detener" Margin="5,0,0,0" Click="Stop_Click"/>
                         </UniformGrid>
+                        <Button x:Name="ReinstallButton" Content="Reinstalar servicio (recomendado)" Style="{StaticResource Primary}"
+                                Margin="0,8,0,0" Visibility="Collapsed" Click="Reinstall_Click"
+                                ToolTip="El servicio es de una versión anterior: se vuelve a instalar con su propia cuenta y desde Archivos de programa."/>
                     </StackPanel>
                 </Border>
 

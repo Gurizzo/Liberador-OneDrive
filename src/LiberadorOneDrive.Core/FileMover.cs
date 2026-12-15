@@ -240,6 +240,11 @@ public static class FileMover
     /// <summary>False (y lo anota en el registro) si la ruta está en una carpeta del sistema o pasa por un enlace.</summary>
     private static bool RutaSegura(string ruta, string label)
     {
+        if (!RutasProtegidas.FormaValida(ruta))
+        {
+            Log.Error($"Se omiten los {label}: {ruta} no es una ruta local (X:\\...).");
+            return false;
+        }
         if (RutasProtegidas.EsProtegida(ruta))
         {
             Log.Error($"Se omiten los {label}: {ruta} está dentro de una carpeta del sistema.");

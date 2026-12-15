@@ -2,15 +2,19 @@
 
 ## 1.1.0 (14/12/2026)
 
-> **Aviso de seguridad para quien usa la v1.0.0:** en esa versión cualquier usuario de la PC podía cambiar la configuración que lee el servicio (que corre como SYSTEM) o el propio ejecutable del servicio, y con eso hacer que el sistema moviera o escribiera archivos donde quisiera. **Actualizá a la 1.1.0 y volvé a instalar el servicio** (en la app: «Desinstalar» y después «Instalar servicio»). La app te lo recuerda al abrirse.
+> **Aviso de seguridad para quien usa la v1.0.0:** en esa versión cualquier usuario de la PC podía cambiar la configuración que lee el servicio (que corre como SYSTEM) o el propio ejecutable del servicio, y con eso hacer que el sistema moviera o escribiera archivos donde quisiera. **Actualizá a la 1.1.0 y tocá «Reinstalar servicio»** en la app: el servicio queda con su propia cuenta, sin permisos de SYSTEM. La app te lo recuerda al abrirse.
 
 ### Seguridad
 
-- La carpeta `C:\ProgramData\LiberadorOneDrive` queda solo para SYSTEM, Administradores y la cuenta del servicio; el resto de los usuarios solo lee. La app y el servicio quitan el permiso «Modificar» para usuarios autenticados que dejaba la v1.0.0.
-- El servicio se copia a `C:\Program Files\Liberador OneDrive\servicio` (verificado con SHA-256) y Windows lo ejecuta desde ahí, no desde la carpeta de la app.
-- El servicio rechaza orígenes y destinos dentro de Windows, Archivos de programa y ProgramData, y no sigue enlaces simbólicos ni junctions al recorrer, al mover ni al escribir el registro.
+- **El servicio ya no corre como SYSTEM**: se instala con la cuenta virtual `NT SERVICE\LiberadorOneDrive`, sin contraseña. La app le da «Modificar» solo en las carpetas de origen y destino (y se lo quita a las que dejan de usarse y al desinstalar), y en `C:\ProgramData\LiberadorOneDrive` solo puede escribir `status.json` y la carpeta `logs`. La opción «Usar otra cuenta con contraseña» recibe los mismos permisos.
+- Botón **Reinstalar servicio** para pasar un servicio de la v1.0.0 (SYSTEM, desde la carpeta de la app) a la cuenta virtual.
+- Si la carpeta de destino no existe, la app la crea con permisos propios (sin heredar el «Modificar» para todos los usuarios de la raíz de `C:\`).
+- La carpeta `C:\ProgramData\LiberadorOneDrive` queda solo para SYSTEM y Administradores; el resto de los usuarios y el servicio solo leen. La app quita el permiso «Modificar» para usuarios autenticados que dejaba la v1.0.0 y borra lo que haya adentro que sea un enlace o un archivo con varios enlaces duros. Los permisos se ponen por handle, sin seguir enlaces; lo que no se puede ajustar se borra.
+- La app y el servicio escriben registros separados (`app.log` y `logs\servicio.log`); la app nunca escribe donde puede escribir el servicio, y lo que borra en `logs` lo hace por handle comprobando la ruta real. «Ejecutar ahora» ya no necesita que el servicio borre nada: mira la fecha de `run-now.flag`.
+- El servicio se copia a `C:\Program Files\Liberador OneDrive\servicio` y Windows lo ejecuta desde ahí, no desde la carpeta de la app. Antes de copiarlo, la app comprueba la huella SHA-256 de sus archivos, grabada al compilar; los archivos viejos que ya no vienen con el servicio se borran.
+- Las carpetas tienen que tener la forma `X:\carpeta`: se rechazan rutas de red, `\\?\`, `\\.\` y `:` después de la unidad (flujos alternativos). El servicio rechaza orígenes y destinos dentro de Windows, Archivos de programa y ProgramData, y no sigue enlaces simbólicos, junctions ni unidades de `subst` (compara la ruta real con `GetFinalPathNameByHandle`).
 - La app ya no extrae DLL nativas en `%TEMP%`: van sueltas junto al `.exe`.
-- El README recomienda instalar el servicio con la cuenta propia (opción «Usar otra cuenta con contraseña») como la opción más segura.
+- Desinstalar el servicio quita los permisos, la copia y la clave del registro por separado: si falla un paso, los demás se hacen igual.
 
 ### Instalador y descarga
 

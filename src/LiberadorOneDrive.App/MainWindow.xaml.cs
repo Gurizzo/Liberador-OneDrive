@@ -20,6 +20,7 @@ public partial class MainWindow : Window
     private bool _loading = true;
     private bool _dirty;
     private bool _busy;
+    private bool _necesitaReinstalar;
     private ServiceState _state = ServiceState.Desconocido;
     private string _lastLogText = "";
 
@@ -41,9 +42,9 @@ public partial class MainWindow : Window
         }
         else if (!_isAdmin)
             ShowFooter("Ejecuta la aplicación como administrador para guardar la configuración y controlar el servicio.", warn: true);
-        else if (ServiceManager.EsServicioSinProteger())
-            ShowFooter("Seguridad: el servicio está instalado desde una carpeta que cualquier usuario puede modificar. " +
-                       "Tocá «Desinstalar» y después «Instalar servicio»: así corre desde una copia protegida en Archivos de programa.", warn: true);
+        else if (ServiceManager.NecesitaReinstalar())
+            ShowFooter("Seguridad: el servicio es de una versión anterior (corre como cuenta del sistema o desde una carpeta " +
+                       "que se puede modificar). Toca «Reinstalar servicio»: queda con su propia cuenta y desde Archivos de programa.", warn: true);
         else
             ShowFooter("Configuración cargada desde " + AppPaths.SettingsFile);
 
@@ -167,6 +168,7 @@ public partial class MainWindow : Window
             Log.Info("Configuración guardada.");
             SetDirty(false);
             RequestDownloads(saved);
+            if (_isAdmin && _state != ServiceState.NoInstalado) _ = AplicarPermisosAsync(saved);
             return true;
         }
         catch (UnauthorizedAccessException)
@@ -179,6 +181,20 @@ public partial class MainWindow : Window
         }
         saved = null;
         return false;
+    }
+
+    /// <summary>Da al servicio permiso en las carpetas nuevas y se lo quita en las que ya no se usan.</summary>
+    private async Task AplicarPermisosAsync(Settings s)
+    {
+        try
+        {
+            var avisos = await Task.Run(() => ServiceManager.AplicarPermisosDeCarpetas(s, ServiceManager.SidDelServicioInstalado()));
+            if (avisos.Count > 0) ShowFooter(avisos[0], warn: true);
+        }
+        catch (Exception ex)
+        {
+            ShowError("No se pudieron ajustar los permisos del servicio en las carpetas: " + ex.Message);
+        }
     }
 
     /// <summary>
@@ -327,20 +343,50 @@ public partial class MainWindow : Window
             password = PasswordBox.Password;
             if (account.Length == 0 || password.Length == 0)
             {
-                ShowError("Escribe el usuario y la contraseña, o desactiva «Usar otra cuenta con contraseña» para instalar con la cuenta del sistema.");
+                ShowError("Escribe el usuario y la contraseña, o desactiva «Usar otra cuenta con contraseña» para instalar con la cuenta propia del servicio.");
                 return;
             }
         }
 
         await RunBusy("Instalando servicio…", async () =>
         {
-            await Task.Run(() =>
+            var avisos = await Task.Run(() =>
             {
-                ServiceManager.Install(account, password);
+                var a = ServiceManager.Install(account, password);
                 ServiceManager.Start();
+                return a;
             });
             PasswordBox.Clear();
-            ShowFooter("✓ Servicio instalado e iniciado. Se ejecutará automáticamente al arrancar Windows.");
+            if (avisos.Count > 0) ShowFooter("Servicio instalado e iniciado, con avisos: " + avisos[0], warn: true);
+            else ShowFooter("✓ Servicio instalado e iniciado. Se ejecutará automáticamente al arrancar Windows.");
+        });
+    }
+
+    private async void Reinstall_Click(object sender, RoutedEventArgs e)
+    {
+        if (!TrySave(out _)) return;
+        string? account = null, password = null;
+        if (UseAccountCheck.IsChecked == true)
+        {
+            account = AccountBox.Text.Trim();
+            password = PasswordBox.Password;
+            if (account.Length == 0 || password.Length == 0)
+            {
+                ShowError("Escribe el usuario y la contraseña, o desactiva «Usar otra cuenta con contraseña» para usar la cuenta propia del servicio.");
+                return;
+            }
+        }
+        if (MessageBox.Show(this, "Se quita el servicio instalado y se vuelve a instalar con su propia cuenta " +
+                "(NT SERVICE\\LiberadorOneDrive), que solo puede escribir en tus carpetas de origen y destino. " +
+                "La configuración y los archivos ya movidos no se tocan. ¿Seguir?",
+                "Reinstalar servicio", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+
+        await RunBusy("Reinstalando servicio…", async () =>
+        {
+            var avisos = await Task.Run(() => ServiceManager.Reinstalar(account, password));
+            PasswordBox.Clear();
+            if (avisos.Count > 0) ShowFooter("Servicio reinstalado e iniciado, con avisos: " + avisos[0], warn: true);
+            else ShowFooter("✓ Servicio reinstalado con su propia cuenta e iniciado.");
         });
     }
 
@@ -464,7 +510,9 @@ public partial class MainWindow : Window
         LastResultText.ToolTip = st.LastMessage;
         TotalText.Text = st.TotalMovedCount > 0 ? $"{PathUtil.FormatBytes(st.TotalMovedBytes)} ({st.TotalMovedCount} archivos)" : "—";
 
-        InstallPanel.Visibility = _state == ServiceState.NoInstalado ? Visibility.Visible : Visibility.Collapsed;
+        _necesitaReinstalar = _state != ServiceState.NoInstalado && ServiceManager.NecesitaReinstalar();
+        InstallPanel.Visibility = _state == ServiceState.NoInstalado || _necesitaReinstalar ? Visibility.Visible : Visibility.Collapsed;
+        ReinstallButton.Visibility = _necesitaReinstalar ? Visibility.Visible : Visibility.Collapsed;
         UpdateButtons();
         RefreshLog();
     }
@@ -473,6 +521,7 @@ public partial class MainWindow : Window
     {
         var canControl = _isAdmin && !_busy;
         InstallButton.IsEnabled = canControl && _state == ServiceState.NoInstalado;
+        ReinstallButton.IsEnabled = canControl && _necesitaReinstalar;
         TestCredentialsButton.IsEnabled = canControl;
         UninstallButton.IsEnabled = canControl && _state != ServiceState.NoInstalado;
         StartButton.IsEnabled = canControl && _state == ServiceState.Detenido;

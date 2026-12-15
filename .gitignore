@@ -9,3 +9,10 @@ release/
 .idea/
 .claude/
 *.log
+
+# Secretos y certificados (nunca al repo)
+.env
+.env.*
+*.pfx
+*.pem
+*.key

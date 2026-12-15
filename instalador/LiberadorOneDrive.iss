@@ -225,7 +225,9 @@ begin
         'También a mano: abrí «Terminal (Administrador)» y ejecutá estas dos órdenes:' + Salto + Salto +
         '    sc.exe stop {#NombreServicio}' + Salto +
         '    sc.exe delete {#NombreServicio}' + Salto + Salto +
-        'y después borrá la carpeta ' + ExtractFileDir(ExtractFileDir(EjecutableProtegido)) + '.',
+        'y después borrá la carpeta ' + ExtractFileDir(ExtractFileDir(EjecutableProtegido)) + '. ' +
+        'Con «Desinstalar» de la app también se quita el permiso que tenía el servicio en tus carpetas; a mano, ' +
+        'en cada carpeta de origen y destino: Propiedades > Seguridad, quitá «LiberadorOneDrive».',
         mbError, MB_OK);
   end;
 end;
@@ -259,9 +261,13 @@ begin
     BorrarSiExiste(AddBackslash(Datos) + 'status.json');
     BorrarSiExiste(AddBackslash(Datos) + 'status.json.tmp');
     BorrarSiExiste(AddBackslash(Datos) + 'run-now.flag');
+    BorrarSiExiste(AddBackslash(Datos) + 'app.log');
+    BorrarSiExiste(AddBackslash(Datos) + 'app.old.log');
     Logs := AddBackslash(Datos) + 'logs';
     if DirExists(Logs) and not EsEnlace(Logs) then
     begin
+      BorrarSiExiste(AddBackslash(Logs) + 'servicio.log');
+      BorrarSiExiste(AddBackslash(Logs) + 'servicio.old.log');
       BorrarSiExiste(AddBackslash(Logs) + 'actividad.log');
       BorrarSiExiste(AddBackslash(Logs) + 'actividad.old.log');
       RemoveDir(Logs);

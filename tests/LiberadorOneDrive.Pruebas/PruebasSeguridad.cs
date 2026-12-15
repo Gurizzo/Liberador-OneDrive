@@ -110,33 +110,6 @@ public class PruebasSeguridad
     // ───────── Permisos de la carpeta de datos ─────────
 
     [TestMethod]
-    public void LosPermisosSoloDejanEscribirAlSistemaYAdministradores()
-    {
-        var seguridad = PermisosDeDatos.CrearSeguridad(null);
-        Assert.IsTrue(seguridad.AreAccessRulesProtected, "no hereda permisos de ProgramData");
-        Assert.IsFalse(PermisosDeDatos.OtrosPuedenEscribir(seguridad, null));
-
-        var reglas = seguridad.GetAccessRules(true, false, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>().ToList();
-        var usuarios = reglas.Single(r => ((SecurityIdentifier)r.IdentityReference).IsWellKnown(WellKnownSidType.BuiltinUsersSid));
-        Assert.AreEqual(FileSystemRights.ReadAndExecute, usuarios.FileSystemRights & ~FileSystemRights.Synchronize);
-        Assert.IsFalse(reglas.Any(r => ((SecurityIdentifier)r.IdentityReference).IsWellKnown(WellKnownSidType.AuthenticatedUserSid)),
-            "ya no hay «Modificar» para usuarios autenticados");
-    }
-
-    [TestMethod]
-    public void LaCuentaDelServicioPuedeEscribir()
-    {
-        using var yo = WindowsIdentity.GetCurrent();
-        var cuenta = yo.User!;
-        var seguridad = PermisosDeDatos.CrearSeguridad(cuenta);
-        var regla = seguridad.GetAccessRules(true, false, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>()
-            .Single(r => r.IdentityReference.Equals(cuenta));
-        Assert.AreEqual(FileSystemRights.Modify, regla.FileSystemRights & ~FileSystemRights.Synchronize);
-        Assert.IsFalse(PermisosDeDatos.OtrosPuedenEscribir(seguridad, cuenta));
-        Assert.IsTrue(PermisosDeDatos.OtrosPuedenEscribir(seguridad, null), "para cualquier otro, esa cuenta sería «otro usuario»");
-    }
-
-    [TestMethod]
     public void ElPermisoDeLaVersionAnteriorSeDetecta()
     {
         // Lo que dejaba la v1.0.0: «Modificar» para usuarios autenticados.
@@ -204,12 +177,14 @@ public class PruebasSeguridad
     {
         using var carpeta = new CarpetaDePrueba();
         var datos = Directory.CreateDirectory(Path.Combine(carpeta.Raiz, "datos")).FullName;
-        Directory.CreateDirectory(Path.Combine(datos, "logs"));
+        var logs = Directory.CreateDirectory(Path.Combine(datos, "logs")).FullName;
         foreach (var nombre in ConfiguracionPropia.Archivos) File.WriteAllText(Path.Combine(datos, nombre), "x");
+        foreach (var nombre in ConfiguracionPropia.ArchivosDeRegistro) File.WriteAllText(Path.Combine(logs, nombre), "x");
         File.WriteAllText(Path.Combine(datos, "ajeno.txt"), "no tocar");
 
         Assert.IsTrue(ConfiguracionPropia.Borrar(datos));
         Assert.IsFalse(ConfiguracionPropia.Archivos.Any(n => File.Exists(Path.Combine(datos, n))));
+        Assert.IsFalse(ConfiguracionPropia.ArchivosDeRegistro.Any(n => File.Exists(Path.Combine(logs, n))));
         Assert.IsFalse(Directory.Exists(Path.Combine(datos, "logs")), "logs vacía se quita");
         Assert.IsTrue(File.Exists(Path.Combine(datos, "ajeno.txt")), "lo ajeno queda (y la carpeta también)");
     }
@@ -246,7 +221,7 @@ public class PruebasSeguridad
 
     // ───────── Ayudantes ─────────
 
-    private static Settings ConfiguracionValida(string raiz) => new()
+    internal static Settings ConfiguracionValida(string raiz) => new()
     {
         VideosSource = Directory.CreateDirectory(Path.Combine(raiz, "OneDrive", "Videos")).FullName,
         ImagesSource = Directory.CreateDirectory(Path.Combine(raiz, "OneDrive", "Imagenes")).FullName,
@@ -256,7 +231,7 @@ public class PruebasSeguridad
         DeleteEmptyFolders = false,
     };
 
-    private static T ConDatosDePrueba<T>(CarpetaDePrueba carpeta, Func<T> accion)
+    internal static T ConDatosDePrueba<T>(CarpetaDePrueba carpeta, Func<T> accion)
     {
         var anterior = AppPaths.DataDir;
         AppPaths.UseDataDir(Path.Combine(carpeta.Raiz, "datos-app"));
@@ -271,7 +246,7 @@ public class PruebasSeguridad
     }
 
     /// <summary>Un junction se puede crear sin ser administrador (a diferencia del enlace simbólico).</summary>
-    private static void CrearJunction(string enlace, string destino)
+    internal static void CrearJunction(string enlace, string destino)
     {
         using var proceso = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{enlace}\" \"{destino}\"")
         {
