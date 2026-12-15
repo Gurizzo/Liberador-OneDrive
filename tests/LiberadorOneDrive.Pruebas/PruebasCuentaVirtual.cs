@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using LiberadorOneDrive.Core;
 
@@ -182,6 +183,80 @@ public class PruebasCuentaVirtual
     }
 
     [TestMethod]
+    public void UnaCarpetaDeDatosAbiertaSeApartaYUnHandleViejoNoLlegaALaNueva()
+    {
+        using var carpeta = new CarpetaDePrueba();
+        var datos = Directory.CreateDirectory(Path.Combine(carpeta.Raiz, "datos")).FullName;
+        AbrirATodos(datos); // como la dejaba la v1.0.0 (o como la deja otro usuario que la creó antes)
+        var config = PruebasSeguridad.ConfiguracionValida(carpeta.Raiz);
+        File.WriteAllText(Path.Combine(datos, "settings.json"), JsonSerializer.Serialize(config, SettingsStore.JsonOptions));
+
+        // El dueño de la carpeta deja abierto un handle con permiso para cambiar la seguridad (WRITE_DAC).
+        using var handleViejo = ManejoSeguro.AbrirSinSeguir(datos, ManejoSeguro.LeerPermisos | ManejoSeguro.CambiarPermisos)!;
+        try
+        {
+            var resultado = PermisosDeDatos.Proteger(datos, Servicio, cambiarDueno: false);
+            Assert.IsNotNull(resultado.Apartada);
+            Assert.IsTrue(resultado.ConfiguracionCopiada);
+            Assert.AreEqual(ManejoSeguro.RutaLarga(resultado.Apartada), ManejoSeguro.RutaFinal(handleViejo), ignoreCase: true,
+                "el handle viejo quedó apuntando a la carpeta apartada");
+
+            // Con ese handle se abre la carpeta a todos: la nueva no cambia.
+            ManejoSeguro.AplicarSeguridad(handleViejo, ManejoSeguro.CrearAcl(
+                (new SecurityIdentifier(WellKnownSidType.WorldSid, null), FileSystemRights.FullControl, true)), protegida: false);
+            var nueva = new DirectoryInfo(datos).GetAccessControl();
+            Assert.IsTrue(nueva.AreAccessRulesProtected);
+            Assert.IsFalse(PermisosDeDatos.OtrosPuedenEscribir(nueva, Servicio));
+
+            var copiada = JsonSerializer.Deserialize<Settings>(File.ReadAllText(Path.Combine(datos, "settings.json")), SettingsStore.JsonOptions)!;
+            Assert.AreEqual(config.Destination, copiada.Destination);
+            Assert.AreEqual(config.VideosSource, copiada.VideosSource);
+
+            // Ya cerrada, la próxima vez no se aparta nada.
+            Assert.IsNull(PermisosDeDatos.Proteger(datos, Servicio, cambiarDueno: false).Apartada);
+        }
+        finally
+        {
+            DevolverPermisos(datos);
+        }
+    }
+
+    [TestMethod]
+    public void DeUnaCarpetaApartadaNoSeCopiaUnaConfiguracionNoValida()
+    {
+        using var carpeta = new CarpetaDePrueba();
+        var datos = Directory.CreateDirectory(Path.Combine(carpeta.Raiz, "datos")).FullName;
+        AbrirATodos(datos);
+        var config = PruebasSeguridad.ConfiguracionValida(carpeta.Raiz);
+        config.Destination = @"C:\Windows\Liberador";
+        File.WriteAllText(Path.Combine(datos, "settings.json"), JsonSerializer.Serialize(config, SettingsStore.JsonOptions));
+        try
+        {
+            var resultado = PermisosDeDatos.Proteger(datos, Servicio, cambiarDueno: false);
+            Assert.IsNotNull(resultado.Apartada);
+            Assert.IsFalse(resultado.ConfiguracionCopiada);
+            Assert.IsFalse(File.Exists(Path.Combine(datos, "settings.json")));
+        }
+        finally
+        {
+            DevolverPermisos(datos);
+        }
+    }
+
+    [TestMethod]
+    public void SiLaCarpetaAbiertaNoSePuedeApartarNoSeUsa()
+    {
+        using var carpeta = new CarpetaDePrueba();
+        var datos = Directory.CreateDirectory(Path.Combine(carpeta.Raiz, "datos")).FullName;
+        AbrirATodos(datos);
+        using (new FileStream(Path.Combine(datos, "abierto.txt"), FileMode.Create, FileAccess.Write, FileShare.None))
+            Assert.ThrowsExactly<IOException>(() => PermisosDeDatos.Proteger(datos, Servicio, cambiarDueno: false));
+        Assert.IsTrue(File.Exists(Path.Combine(datos, "abierto.txt")), "quedó como estaba");
+        Assert.IsTrue(PermisosDeDatos.OtrosPuedenEscribir(new DirectoryInfo(datos).GetAccessControl(), Servicio),
+            "no se cerró en el lugar");
+    }
+
+    [TestMethod]
     public void SiElPadreDeLaCarpetaDeDatosEsUnEnlaceNoSeTocaNada()
     {
         using var carpeta = new CarpetaDePrueba();
@@ -278,6 +353,33 @@ public class PruebasCuentaVirtual
         Assert.IsTrue(PermisosDeDatos.PuedeEscribir(new DirectoryInfo(destino).GetAccessControl(), Servicio));
         Assert.AreEqual("clip", File.ReadAllText(Path.Combine(destino, "clip.mp4")), "los archivos no se tocan");
         Assert.IsTrue(PermisosDeCarpetas.Quitar(destino, Servicio), "el permiso del servicio se puede quitar igual que el que da Conceder");
+    }
+
+    [TestMethod]
+    public void CerrarElDestinoCierraTambienLasSubcarpetasYQuitaLosEnlaces()
+    {
+        using var carpeta = new CarpetaDePrueba();
+        using var yo = WindowsIdentity.GetCurrent();
+        var destino = Directory.CreateDirectory(Path.Combine(carpeta.Raiz, "Destino")).FullName;
+        var videos = Directory.CreateDirectory(Path.Combine(destino, "Videos", "2026")).FullName;
+        File.WriteAllText(Path.Combine(videos, "clip.mp4"), "clip");
+        var ajena = Directory.CreateDirectory(Path.Combine(carpeta.Raiz, "ajena")).FullName;
+        File.WriteAllText(Path.Combine(ajena, "importante.txt"), "no tocar");
+        Assert.IsTrue(PermisosDeCarpetas.EstaCerrada(destino, Servicio, yo.User!));
+
+        // Una subcarpeta con una regla propia para todos (como si la hubiera creado otro usuario).
+        AbrirATodos(Path.Combine(destino, "Videos"));
+        Assert.IsFalse(PermisosDeCarpetas.EstaCerrada(destino, Servicio, yo.User!), "se revisan las subcarpetas");
+        PruebasSeguridad.CrearJunction(Path.Combine(videos, "atajo"), ajena);
+
+        PermisosDeCarpetas.Cerrar(destino, Servicio, yo.User!, cambiarDueno: false);
+        Assert.IsTrue(PermisosDeCarpetas.EstaCerrada(destino, Servicio, yo.User!));
+        Assert.IsFalse(Directory.Exists(Path.Combine(videos, "atajo")), "el junction se quitó");
+        Assert.AreEqual("no tocar", File.ReadAllText(Path.Combine(ajena, "importante.txt")), "lo de detrás del junction no se toca");
+        Assert.AreEqual("clip", File.ReadAllText(Path.Combine(videos, "clip.mp4")));
+        var reglasDeVideos = new DirectoryInfo(Path.Combine(destino, "Videos")).GetAccessControl()
+            .GetAccessRules(includeExplicit: true, includeInherited: false, typeof(SecurityIdentifier));
+        Assert.AreEqual(0, reglasDeVideos.Count, "las subcarpetas quedan sin reglas propias");
     }
 
     [TestMethod]
@@ -396,6 +498,16 @@ public class PruebasCuentaVirtual
     }
 
     // ───────── Ayudantes ─────────
+
+    /// <summary>Da «Modificar» a todos los usuarios autenticados, como la v1.0.0 en la carpeta de datos.</summary>
+    private static void AbrirATodos(string carpeta)
+    {
+        var seguridad = new DirectoryInfo(carpeta).GetAccessControl();
+        seguridad.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null),
+            FileSystemRights.Modify, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None,
+            AccessControlType.Allow));
+        new DirectoryInfo(carpeta).SetAccessControl(seguridad);
+    }
 
     /// <summary>Vuelve a dar control total a quien corre la prueba (es el dueño) para poder borrar la carpeta.</summary>
     private static void DevolverPermisos(string carpeta)

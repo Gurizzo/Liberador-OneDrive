@@ -153,6 +153,16 @@ public static class ManejoSeguro
     }
 
     /// <summary>Lee el descriptor de seguridad (dueño y permisos) del archivo o carpeta abierto.</summary>
+    /// <summary>La seguridad leída por handle, como DirectorySecurity (para revisar sus reglas).</summary>
+    public static DirectorySecurity ComoSeguridadDeCarpeta(RawSecurityDescriptor sd)
+    {
+        var bytes = new byte[sd.BinaryLength];
+        sd.GetBinaryForm(bytes, 0);
+        var seguridad = new DirectorySecurity();
+        seguridad.SetSecurityDescriptorBinaryForm(bytes, AccessControlSections.Owner | AccessControlSections.Access);
+        return seguridad;
+    }
+
     public static RawSecurityDescriptor LeerSeguridad(SafeFileHandle h)
     {
         var error = Nativo.GetSecurityInfo(h, Nativo.SE_FILE_OBJECT, Nativo.OWNER_SECURITY_INFORMATION | Nativo.DACL_SECURITY_INFORMATION,

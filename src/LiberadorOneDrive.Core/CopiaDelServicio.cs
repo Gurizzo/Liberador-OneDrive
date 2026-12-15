@@ -64,7 +64,15 @@ public static class CopiaDelServicio
             BorrarSiExiste(nueva);
             throw;
         }
-        BorrarSiExiste(vieja);
+        try
+        {
+            BorrarSiExiste(vieja);
+        }
+        catch (Exception ex)
+        {
+            // El reemplazo ya salió bien: que quede la carpeta vieja no impide seguir (se borra la próxima vez).
+            Log.Warn($"No se pudo borrar {vieja}: {ex.Message}");
+        }
         return archivos.Count;
     }
 

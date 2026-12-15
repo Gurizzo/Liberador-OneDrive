@@ -470,10 +470,11 @@ public static class ServiceManager
     {
         var sid = SidDelServicioInstalado();
         AsegurarCarpetaDeDatos(sid); // si no se puede, no se actualiza nada
+        var settings = SettingsStore.Load(); // pegado a lo anterior: no se espera a detener y copiar
         var estabaEnMarcha = GetState() == ServiceState.EnEjecucion;
         Stop();
         var copiados = CopiarServicio();
-        AplicarPermisosDeCarpetas(SettingsStore.Load(), sid);
+        AplicarPermisosDeCarpetas(settings, sid);
         Log.Info($"Servicio actualizado en {AppPaths.CarpetaServicioProtegida} ({copiados} archivo(s), SHA-256 verificado).");
         if (estabaEnMarcha) Start();
     }
@@ -554,34 +555,17 @@ public static class ServiceManager
     /// <summary>
     /// Deja C:\ProgramData\LiberadorOneDrive con permisos cerrados (<see cref="PermisosDeDatos"/>): SYSTEM y
     /// Administradores con control total, el resto y la cuenta del servicio solo lectura, y el servicio con
-    /// «Modificar» solo en status.json y logs. Quita el permiso de modificación para todos los usuarios que ponía
-    /// la v1.0.0.
+    /// «Modificar» solo en status.json y logs. Si la carpeta la podían modificar otros usuarios (la v1.0.0) o es de
+    /// otro usuario, la aparta y crea una nueva, copiando la configuración solo si es válida.
+    /// Lanza si no se puede: se llama antes de guardar, instalar o actualizar, así nunca se escribe ni se lee la
+    /// configuración a través de un enlace o de una carpeta ajena.
     /// </summary>
-    /// <returns>False si no se pudo (queda anotado en el registro).</returns>
-    public static bool EnsureDataDirAccess()
+    public static ResultadoDeProteger AsegurarCarpetaDeDatos(SecurityIdentifier? sid)
     {
+        if (DemoMode.Enabled) return new ResultadoDeProteger(null, false);
         try
         {
-            AsegurarCarpetaDeDatos(SidDelServicioInstalado());
-            return true;
-        }
-        catch (Exception ex)
-        {
-            Log.Warn(ex.Message);
-            return false;
-        }
-    }
-
-    /// <summary>
-    /// Como <see cref="EnsureDataDirAccess()"/>, pero lanza si no se puede: antes de guardar, instalar o actualizar,
-    /// así nunca se escribe ni se lee la configuración a través de un enlace o de una carpeta ajena.
-    /// </summary>
-    public static void AsegurarCarpetaDeDatos(SecurityIdentifier? sid)
-    {
-        if (DemoMode.Enabled) return;
-        try
-        {
-            PermisosDeDatos.Proteger(AppPaths.DataDir, sid);
+            return PermisosDeDatos.Proteger(AppPaths.DataDir, sid);
         }
         catch (Exception ex)
         {

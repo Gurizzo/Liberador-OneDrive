@@ -29,7 +29,23 @@ public partial class MainWindow : Window
         InitializeComponent();
         SourceInitialized += (_, _) => UseDarkTitleBar();
 
-        LoadIntoUi(SettingsStore.Load());
+        // Antes de leer la configuración se asegura su carpeta (la v1.0.0 dejaba que cualquier usuario la modificara).
+        ResultadoDeProteger? proteccion = null;
+        string? errorDeDatos = null;
+        if (_isAdmin && !DemoMode.Enabled)
+        {
+            try
+            {
+                proteccion = ServiceManager.AsegurarCarpetaDeDatos(ServiceManager.SidDelServicioInstalado());
+            }
+            catch (Exception ex)
+            {
+                errorDeDatos = ex.Message;
+                Log.Warn(ex.Message);
+            }
+        }
+        // Si no se pudo, no se muestra lo que haya en una carpeta que otros pueden cambiar.
+        LoadIntoUi(errorDeDatos is null ? SettingsStore.Load() : new Settings());
         AccountBox.Text = @".\" + Environment.UserName;
         _loading = false;
         SetDirty(false);
@@ -40,6 +56,9 @@ public partial class MainWindow : Window
             Title += " · Modo demo";
             ShowFooter("Modo demostración: archivos de ejemplo y servicio simulado. No se toca nada real.");
         }
+        else if (errorDeDatos is not null)
+            ShowFooter($"Seguridad: no se pudo asegurar la carpeta de datos {AppPaths.DataDir}. No se va a guardar ni " +
+                       "instalar nada hasta resolverlo (mira la actividad).", warn: true);
         else if (!_isAdmin)
             ShowFooter("Ejecuta la aplicación como administrador para guardar la configuración y controlar el servicio.", warn: true);
         else if (ServiceManager.NecesitaReinstalar())
@@ -48,8 +67,16 @@ public partial class MainWindow : Window
         else
             ShowFooter("Configuración cargada desde " + AppPaths.SettingsFile);
 
-        // Cierra los permisos de la carpeta de datos (la v1.0.0 dejaba que cualquier usuario la modificara).
-        if (_isAdmin && !DemoMode.Enabled) _ = CerrarCarpetaDeDatosAsync();
+        if (proteccion?.Apartada is { } apartada)
+            Loaded += (_, _) => MessageBox.Show(this,
+                "La carpeta de datos la podían modificar otros usuarios de esta PC (así la dejaba la versión 1.0.0), " +
+                "así que se creó una nueva con permisos cerrados. La anterior quedó en:\n\n" + apartada +
+                "\n\n(puedes borrarla cuando quieras).\n\n" +
+                (proteccion.ConfiguracionCopiada
+                    ? "Se copió la configuración. Revisa que las carpetas de origen y destino sean las tuyas antes de " +
+                      "guardar, instalar o reinstalar el servicio."
+                    : "La configuración no se copió (no era válida): vuelve a elegir las carpetas y guarda."),
+                "Carpeta de datos", MessageBoxButton.OK, MessageBoxImage.Warning);
 
         _timer.Tick += (_, _) => RefreshStatus();
         _timer.Start();
@@ -182,13 +209,6 @@ public partial class MainWindow : Window
         }
         saved = null;
         return false;
-    }
-
-    private async Task CerrarCarpetaDeDatosAsync()
-    {
-        if (!await Task.Run(ServiceManager.EnsureDataDirAccess))
-            ShowFooter($"Seguridad: no se pudo asegurar la carpeta de datos {AppPaths.DataDir}. No se va a guardar ni instalar " +
-                       "nada hasta resolverlo (mira la actividad).", warn: true);
     }
 
     /// <summary>Da al servicio permiso en las carpetas nuevas y se lo quita en las que ya no se usan.</summary>

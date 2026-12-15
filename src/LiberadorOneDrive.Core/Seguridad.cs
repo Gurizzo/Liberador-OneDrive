@@ -2,6 +2,7 @@ using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Win32.SafeHandles;
 
@@ -165,16 +166,48 @@ public static class PermisosDeDatos
     /// destino); lo que no se pueda ajustar, también. Crea status.json y logs si el servicio tiene cuenta propia.
     /// Necesita administrador o SYSTEM (con <paramref name="cambiarDueno"/> false sirve para las pruebas).
     /// </summary>
-    public static void Proteger(string carpeta, SecurityIdentifier? cuentaDelServicio, bool cambiarDueno = true)
+    public static ResultadoDeProteger Proteger(string carpeta, SecurityIdentifier? cuentaDelServicio, bool cambiarDueno = true)
     {
         carpeta = PathUtil.Normalize(carpeta);
         var padre = Path.GetDirectoryName(carpeta);
         if (padre is null || Enlaces.TieneEnlace(padre))
             throw new IOException($"{padre} es un enlace o está dentro de uno: no se usa {carpeta}.");
+        // Sin administrador (pruebas) la persona que corre esto cuenta como de confianza.
+        SecurityIdentifier? persona = null;
+        if (!cambiarDueno)
+        {
+            using var yo = WindowsIdentity.GetCurrent();
+            persona = yo.User;
+        }
+
         // En ProgramData cualquier usuario puede crear carpetas: si alguien dejó un enlace (o un archivo) con este
-        // nombre, se borra el enlace (nunca su destino) y se crea una carpeta de verdad.
-        QuitarSiNoEsCarpetaComun(carpeta);
-        Directory.CreateDirectory(carpeta);
+        // nombre, se borra el enlace (nunca su destino).
+        // Los avisos se anotan al final: el registro de la app va en esta carpeta y la crearía antes de tiempo.
+        var avisos = new List<string>();
+        if (QuitarSiNoEsCarpetaComun(carpeta))
+            avisos.Add($"{carpeta} era un enlace o un archivo: se quitó y se crea la carpeta de datos de nuevo.");
+
+        // Una carpeta que no es de SYSTEM o Administradores, o en la que otros pueden escribir (la v1.0.0 daba
+        // «Modificar» a todos), no se arregla en el lugar: su dueño anterior pudo dejar abierto un handle con permiso
+        // para cambiar la seguridad, y ese handle sigue sirviendo después. Se aparta y se crea una nueva (una carpeta
+        // nueva no tiene handles viejos). De la anterior solo se copia settings.json, validado.
+        string? apartada = null;
+        var configuracionCopiada = false;
+        if (Directory.Exists(carpeta) && !EsDeConfianza(carpeta, cuentaDelServicio, persona))
+        {
+            apartada = Apartar(carpeta);
+            avisos.Add($"La carpeta de datos {carpeta} la podían modificar otros usuarios (o era de otro usuario): " +
+                       $"quedó en {apartada} y se creó una nueva.");
+        }
+        if (!Directory.Exists(carpeta))
+        {
+            CrearCerrada(carpeta, persona);
+            // DirectoryInfo.Create no falla si otro la creó en el medio: se comprueba de quién es.
+            if (!EsDeConfianza(carpeta, cuentaDelServicio, persona))
+                throw new IOException($"Otro usuario creó {carpeta} al mismo tiempo: no se usa.");
+        }
+        foreach (var aviso in avisos) Log.Warn(aviso);
+        if (apartada is not null) configuracionCopiada = CopiarConfiguracion(apartada, carpeta);
         var dueno = cambiarDueno ? Administradores : null;
         var conCuentaPropia = cuentaDelServicio is not null && !EsDelSistema(cuentaDelServicio);
         if (conCuentaPropia) CrearLoDelServicio(carpeta); // antes de cerrar la carpeta (sirve también sin ser administrador)
@@ -199,16 +232,99 @@ public static class PermisosDeDatos
         if (conCuentaPropia)
             foreach (var creado in CrearLoDelServicio(carpeta))
                 Ajustar(creado, cuentaDelServicio, dueno, nivel: 0);
+        return new ResultadoDeProteger(apartada, configuracionCopiada);
     }
 
-    private static void QuitarSiNoEsCarpetaComun(string carpeta)
+    /// <summary>
+    /// True si la carpeta (abierta por handle, sin seguir enlaces) es de SYSTEM o Administradores (o de
+    /// <paramref name="persona"/>, en las pruebas) y nadie más que ellos y el servicio puede escribir en ella.
+    /// </summary>
+    private static bool EsDeConfianza(string carpeta, SecurityIdentifier? cuentaDelServicio, SecurityIdentifier? persona)
+    {
+        using var h = ManejoSeguro.AbrirVerificado(carpeta, ManejoSeguro.LeerPermisos);
+        if (h is null) return false;
+        var datos = ManejoSeguro.LeerDatos(h);
+        if (!datos.EsCarpeta || datos.EsReparse) return false;
+        var sd = ManejoSeguro.LeerSeguridad(h);
+        if (sd.Owner is null || !(EsDelSistema(sd.Owner) || sd.Owner == persona)) return false;
+        return !OtrosPuedenEscribir(ManejoSeguro.ComoSeguridadDeCarpeta(sd), cuentaDelServicio, persona);
+    }
+
+    /// <summary>Le cambia el nombre a la carpeta (queda al lado, para revisarla o borrarla). Falla si está en uso.</summary>
+    private static string Apartar(string carpeta)
+    {
+        var apartada = $"{carpeta}.anterior-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}";
+        for (var intento = 1; ; intento++)
+        {
+            try
+            {
+                Directory.Move(carpeta, apartada);
+                break;
+            }
+            catch (IOException) when (intento < 10)
+            {
+                Thread.Sleep(200); // el servicio de la v1.0.0 escribe su registro un momento en cada ciclo
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                throw new IOException($"{carpeta} la puede modificar cualquier usuario y no se pudo apartar para crear " +
+                                      $"una nueva (¿algún programa la está usando?): {ex.Message}", ex);
+            }
+        }
+        return apartada;
+    }
+
+    /// <summary>Crea la carpeta ya cerrada (SYSTEM y Administradores; en las pruebas, también la persona).</summary>
+    private static void CrearCerrada(string carpeta, SecurityIdentifier? persona)
+    {
+        var seguridad = new DirectorySecurity();
+        seguridad.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        void Permitir(SecurityIdentifier sid) => seguridad.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl,
+            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+        Permitir(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null));
+        Permitir(Administradores);
+        if (persona is not null) Permitir(persona);
+        new DirectoryInfo(carpeta).Create(seguridad);
+    }
+
+    /// <summary>
+    /// Copia settings.json de la carpeta apartada a la nueva solo si es una configuración válida (rutas locales
+    /// permitidas). Devuelve true si la copió: hay que avisar a la persona que revise origen y destino.
+    /// </summary>
+    private static bool CopiarConfiguracion(string apartada, string carpeta)
+    {
+        var nombre = Path.GetFileName(AppPaths.SettingsFile);
+        var vieja = Path.Combine(apartada, nombre);
+        try
+        {
+            if (!File.Exists(vieja) || new FileInfo(vieja).Length > 64 * 1024) return false;
+            var leida = JsonSerializer.Deserialize<Settings>(File.ReadAllText(vieja), SettingsStore.JsonOptions);
+            if (leida is null) return false;
+            var problemas = leida.Validate();
+            if (problemas.Count > 0)
+            {
+                Log.Warn($"No se copió la configuración de {apartada}: {problemas[0]}");
+                return false;
+            }
+            File.WriteAllText(Path.Combine(carpeta, nombre), JsonSerializer.Serialize(leida, SettingsStore.JsonOptions));
+            Log.Warn($"Se copió la configuración de {apartada}: revisa que las carpetas de origen y destino sean las tuyas.");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"No se copió la configuración de {apartada}: {ex.Message}");
+            return false;
+        }
+    }
+
+    private static bool QuitarSiNoEsCarpetaComun(string carpeta)
     {
         using var h = ManejoSeguro.AbrirSinSeguir(carpeta, ManejoSeguro.Borrar);
-        if (h is null) return;
+        if (h is null) return false;
         var datos = ManejoSeguro.LeerDatos(h);
-        if (datos.EsCarpeta && !datos.EsReparse) return;
+        if (datos.EsCarpeta && !datos.EsReparse) return false;
         ManejoSeguro.BorrarPorHandle(h); // si es un enlace, se borra el enlace y no su destino
-        Log.Warn($"{carpeta} era un enlace o un archivo: se quitó y se crea la carpeta de datos de nuevo.");
+        return true;
     }
 
     /// <summary>
@@ -427,18 +543,32 @@ public static class PermisosDeCarpetas
     /// True si la carpeta (abierta por handle, sin seguir enlaces) es de SYSTEM, Administradores o
     /// <paramref name="persona"/> y nadie más que ellos y el servicio puede escribir en ella.
     /// </summary>
+    /// <remarks>
+    /// Revisa también las subcarpetas (por ejemplo Videos e Imagenes, que pudo crear otro usuario): ninguna puede ser
+    /// un enlace ni de otro dueño. Los archivos no se revisan uno por uno (pueden ser miles): eso lo hace <see cref="Cerrar"/>.
+    /// </remarks>
     public static bool EstaCerrada(string carpeta, SecurityIdentifier? cuentaDelServicio, SecurityIdentifier persona)
     {
-        using var h = ManejoSeguro.AbrirVerificado(carpeta, ManejoSeguro.LeerPermisos)
-                      ?? throw new DirectoryNotFoundException($"No existe la carpeta {carpeta}.");
-        if (ManejoSeguro.LeerDatos(h).EsEnlace) return false;
-        var sd = ManejoSeguro.LeerSeguridad(h);
-        if (sd.Owner is null || !(PermisosDeDatos.EsDelSistema(sd.Owner) || sd.Owner.Equals(persona))) return false;
-        var bytes = new byte[sd.BinaryLength];
-        sd.GetBinaryForm(bytes, 0);
-        var seguridad = new DirectorySecurity();
-        seguridad.SetSecurityDescriptorBinaryForm(bytes, AccessControlSections.Owner | AccessControlSections.Access);
-        return !PermisosDeDatos.OtrosPuedenEscribir(seguridad, cuentaDelServicio, persona);
+        if (!Directory.Exists(carpeta)) throw new DirectoryNotFoundException($"No existe la carpeta {carpeta}.");
+        return CarpetaCerrada(carpeta, cuentaDelServicio, persona, nivel: 0);
+    }
+
+    private const int NivelesDelDestino = 32;
+
+    private static bool CarpetaCerrada(string ruta, SecurityIdentifier? servicio, SecurityIdentifier persona, int nivel)
+    {
+        using (var h = ManejoSeguro.AbrirVerificado(ruta, ManejoSeguro.LeerPermisos))
+        {
+            if (h is null) return true; // se borró mientras tanto
+            if (ManejoSeguro.LeerDatos(h).EsReparse) return false;
+            var sd = ManejoSeguro.LeerSeguridad(h);
+            if (sd.Owner is null || !(PermisosDeDatos.EsDelSistema(sd.Owner) || sd.Owner == persona || sd.Owner == servicio)) return false;
+            if (PermisosDeDatos.OtrosPuedenEscribir(ManejoSeguro.ComoSeguridadDeCarpeta(sd), servicio, persona)) return false;
+        }
+        if (nivel >= NivelesDelDestino) return true;
+        foreach (var sub in Directory.EnumerateDirectories(ruta, "*", new EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = 0 }))
+            if (!CarpetaCerrada(sub, servicio, persona, nivel + 1)) return false;
+        return true;
     }
 
     /// <summary>
@@ -463,7 +593,64 @@ public static class PermisosDeCarpetas
         };
         if (cuentaDelServicio is not null && !PermisosDeDatos.EsDelSistema(cuentaDelServicio))
             reglas.Add((cuentaDelServicio, Derechos, true));
-        ManejoSeguro.AplicarSeguridad(h, ManejoSeguro.CrearAcl(reglas.ToArray()), protegida: true,
-            cambiarDueno ? new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null) : null);
+        var dueno = cambiarDueno ? new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null) : null;
+        ManejoSeguro.AplicarSeguridad(h, ManejoSeguro.CrearAcl(reglas.ToArray()), protegida: true, dueno);
+        CerrarContenido(carpeta, dueno, nivel: 1);
+    }
+
+    /// <summary>
+    /// Todo lo de adentro queda sin reglas propias (hereda las de la carpeta) y con dueño Administradores. Los enlaces
+    /// se borran (solo el enlace). Los archivos con varios enlaces duros no se tocan: cambiar sus permisos cambiaría
+    /// los de otro archivo, y borrarlos podría borrar un clip; quedan anotados en el registro.
+    /// </summary>
+    private static void CerrarContenido(string carpeta, SecurityIdentifier? dueno, int nivel)
+    {
+        List<string> elementos;
+        try
+        {
+            elementos = Directory.EnumerateFileSystemEntries(carpeta, "*", new EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = 0 }).ToList();
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"No se pudo revisar {carpeta}: {ex.Message}");
+            return;
+        }
+        foreach (var ruta in elementos)
+        {
+            var esCarpeta = false;
+            try
+            {
+                using var h = ManejoSeguro.AbrirVerificado(ruta, ManejoSeguro.LeerPermisos | ManejoSeguro.CambiarPermisos |
+                                                                 ManejoSeguro.Borrar | (dueno is not null ? ManejoSeguro.CambiarDueno : 0));
+                if (h is null) continue;
+                var datos = ManejoSeguro.LeerDatos(h);
+                if (datos.EsReparse)
+                {
+                    ManejoSeguro.BorrarPorHandle(h); // el enlace, nunca su destino
+                    Log.Warn($"Se quitó el enlace {ruta} de la carpeta de destino.");
+                    continue;
+                }
+                if (!datos.EsCarpeta && datos.Enlaces > 1)
+                {
+                    Log.Warn($"No se cambiaron los permisos de {ruta}: tiene varios enlaces duros.");
+                    continue;
+                }
+                esCarpeta = datos.EsCarpeta;
+                ManejoSeguro.AplicarSeguridad(h, ManejoSeguro.CrearAcl(), protegida: false, dueno);
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"No se pudieron cerrar los permisos de {ruta}: {ex.Message}");
+                continue;
+            }
+            if (esCarpeta)
+            {
+                if (nivel < NivelesDelDestino) CerrarContenido(ruta, dueno, nivel + 1);
+                else Log.Warn($"No se revisó lo que hay dentro de {ruta} (demasiados niveles).");
+            }
+        }
     }
 }
+
+/// <summary>Qué hizo <see cref="PermisosDeDatos.Proteger"/>: si apartó la carpeta (por insegura) y si copió la configuración.</summary>
+public sealed record ResultadoDeProteger(string? Apartada, bool ConfiguracionCopiada);
