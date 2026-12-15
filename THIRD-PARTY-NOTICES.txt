@@ -14,6 +14,8 @@ muestra la ventana "Acerca de" y la sección "Créditos" del README.
 2. WPF (Windows Presentation Foundation)
    Microsoft y .NET Foundation - Licencia MIT
    https://github.com/dotnet/wpf/blob/main/LICENSE.TXT
+   WPF incluye a su vez componentes de terceros, listados en:
+   https://github.com/dotnet/wpf/blob/main/THIRD-PARTY-NOTICES.TXT
 
 3. Fuentes e íconos de Windows (Segoe UI, Segoe Fluent Icons, Cascadia Mono,
    Consolas): se usan las que ya trae Windows; no se incluyen en la app.

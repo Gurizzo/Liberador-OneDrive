@@ -16,6 +16,12 @@ public static class SettingsStore
     {
         try
         {
+            // Nunca se lee la configuración a través de un enlace: podría elegir las carpetas otra persona.
+            if (Enlaces.TieneEnlace(AppPaths.DataDir))
+            {
+                Log.Warn($"{AppPaths.DataDir} es un enlace o está dentro de uno: no se lee la configuración.");
+                return new Settings();
+            }
             if (File.Exists(AppPaths.SettingsFile))
             {
                 var json = File.ReadAllText(AppPaths.SettingsFile, Encoding.UTF8);
@@ -31,6 +37,8 @@ public static class SettingsStore
 
     public static void Save(Settings settings)
     {
+        if (Enlaces.TieneEnlace(AppPaths.DataDir))
+            throw new IOException($"{AppPaths.DataDir} es un enlace o está dentro de uno: no se guarda la configuración.");
         Directory.CreateDirectory(AppPaths.DataDir);
         AtomicFile.WriteAllText(AppPaths.SettingsFile, JsonSerializer.Serialize(settings, JsonOptions));
     }
@@ -71,12 +79,18 @@ public static class StatusStore
         return new ServiceStatus();
     }
 
+    /// <summary>
+    /// Escribe status.json en el mismo archivo (sin .tmp): la cuenta del servicio solo puede modificar ese archivo,
+    /// no crear otros en la carpeta principal. Quien lo lee a mitad de escritura reintenta en el próximo refresco.
+    /// </summary>
     public static void Save(ServiceStatus status)
     {
         try
         {
-            Directory.CreateDirectory(AppPaths.DataDir);
-            AtomicFile.WriteAllText(AppPaths.StatusFile, JsonSerializer.Serialize(status, SettingsStore.JsonOptions));
+            var bytes = new UTF8Encoding(false).GetBytes(JsonSerializer.Serialize(status, SettingsStore.JsonOptions));
+            using var fs = new FileStream(AppPaths.StatusFile, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+            fs.Write(bytes, 0, bytes.Length);
+            fs.SetLength(bytes.Length);
         }
         catch
         {

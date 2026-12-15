@@ -1,0 +1,2 @@
+﻿Marcador del instalador de Liberador OneDrive.
+Si este archivo está junto a la app, el aviso de versión nueva ofrece el instalador (setup.exe) en lugar del zip portable.

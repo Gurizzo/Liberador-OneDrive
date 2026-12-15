@@ -4,6 +4,7 @@ using LiberadorOneDrive.Service;
 using Microsoft.Extensions.Hosting.WindowsServices;
 
 Log.Source = "servicio";
+Log.EsElServicio = true;
 
 // "LiberadorOneDrive.Service.exe --once" ejecuta un solo ciclo y termina (útil para pruebas).
 if (args.Contains("--once", StringComparer.OrdinalIgnoreCase))

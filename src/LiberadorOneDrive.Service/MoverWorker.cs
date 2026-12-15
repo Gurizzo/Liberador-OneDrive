@@ -14,10 +14,12 @@ public sealed class MoverWorker : BackgroundService
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
         Log.Info($"Servicio iniciado (cuenta: {Environment.UserDomainName}\\{Environment.UserName}).");
+        CerrarPermisosDeDatos();
 
         var settings = SettingsStore.Load();
         var settingsStamp = SettingsStore.LastWriteUtc();
         var status = StatusStore.Load();
+        var pedidoVisto = FechaDelPedido(); // un pedido anterior al arranque no cuenta
         var nextRun = DateTime.UtcNow + FirstRunDelay;
         Log.Info($"Intervalo configurado: {Describe(settings)}.");
 
@@ -36,7 +38,9 @@ public sealed class MoverWorker : BackgroundService
                     Log.Info($"Configuración recargada. Intervalo: {Describe(settings)}.");
                 }
 
-                var runNow = ConsumeRunNowFlag();
+                var pedido = FechaDelPedido();
+                var runNow = pedido != pedidoVisto && pedido != DateTime.MinValue;
+                pedidoVisto = pedido;
                 if (runNow || DateTime.UtcNow >= nextRun)
                 {
                     if (runNow) Log.Info("Ejecución manual solicitada desde la aplicación.");
@@ -76,17 +80,36 @@ public sealed class MoverWorker : BackgroundService
         }
     }
 
-    private static bool ConsumeRunNowFlag()
+    /// <summary>
+    /// Si corre como SYSTEM (instalaciones viejas), deja la carpeta de datos con permisos cerrados (solo
+    /// administradores escriben). Con la cuenta virtual u otra cuenta no puede: lo hace la app.
+    /// </summary>
+    private static void CerrarPermisosDeDatos()
     {
         try
         {
-            if (!File.Exists(AppPaths.RunNowFlag)) return false;
-            File.Delete(AppPaths.RunNowFlag);
-            return true;
+            using var identidad = System.Security.Principal.WindowsIdentity.GetCurrent();
+            if (identidad.IsSystem) PermisosDeDatos.Proteger(AppPaths.DataDir, null);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("No se pudieron cerrar los permisos de la carpeta de datos: " + ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Fecha de run-now.flag, que la app reescribe en cada «Ejecutar ahora». El servicio no lo borra (su cuenta no
+    /// puede escribir en la carpeta principal): ejecuta cuando la fecha cambia.
+    /// </summary>
+    private static DateTime FechaDelPedido()
+    {
+        try
+        {
+            return File.Exists(AppPaths.RunNowFlag) ? File.GetLastWriteTimeUtc(AppPaths.RunNowFlag) : DateTime.MinValue;
         }
         catch
         {
-            return false;
+            return DateTime.MinValue;
         }
     }
 

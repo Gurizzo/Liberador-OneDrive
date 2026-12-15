@@ -4,7 +4,11 @@ using System.Text.RegularExpressions;
 namespace LiberadorOneDrive.Core;
 
 /// <summary>Versión nueva publicada en GitHub: su etiqueta (por ejemplo "v1.1.0") y la página del Release.</summary>
-public sealed record AvisoDeVersion(string Etiqueta, string Pagina);
+public sealed record AvisoDeVersion(string Etiqueta, string Pagina)
+{
+    /// <summary>Enlace directo al archivo que corresponde: el instalador si la app se instaló con él, si no el zip portable.</summary>
+    public string Descarga(bool instalada) => Actualizaciones.EnlaceDeDescarga(Etiqueta, instalada);
+}
 
 /// <summary>Lo único que se recuerda del aviso de versión nueva. Se guarda por usuario de Windows.</summary>
 public sealed class EstadoActualizaciones
@@ -23,10 +27,17 @@ public static class Actualizaciones
 {
     public const string UrlUltimaVersion = "https://api.github.com/repos/Gurizzo/Liberador-OneDrive/releases/latest";
     private const string PrefijoDePagina = "https://github.com/Gurizzo/Liberador-OneDrive/releases/tag/";
+    private const string PrefijoDeDescarga = "https://github.com/Gurizzo/Liberador-OneDrive/releases/download/";
+
+    /// <summary>Marcador que deja el instalador junto a la app. La versión portable (zip) no lo tiene.</summary>
+    public const string MarcadorDeInstalacion = "instalado.txt";
 
     /// <summary>La respuesta real pesa unos pocos KB: algo más grande que esto se descarta.</summary>
     public const int TamanioMaximoBytes = 256 * 1024;
     private static readonly TimeSpan EsperaMaxima = TimeSpan.FromSeconds(5);
+
+    // Para armar el enlace directo al archivo, la etiqueta tiene que ser exactamente vX.Y.Z (así se publican).
+    private static readonly Regex EtiquetaDeArchivo = new(@"\Av[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}\z");
 
     // Solo números separados por puntos: "demo" no es una versión y "v1.1.0-beta" es una versión previa.
     private static readonly Regex FormatoDeVersion = new(@"\A[vV]?([0-9]{1,9}(?:\.[0-9]{1,9}){1,3})\z");
@@ -65,6 +76,25 @@ public static class Actualizaciones
             return null;
         }
     }
+
+    /// <summary>
+    /// Enlace al archivo del Release: «LiberadorOneDrive-vX.Y.Z-setup.exe» para la app instalada y
+    /// «LiberadorOneDrive-vX.Y.Z-win-x64.zip» para la portable. Se arma con el prefijo fijo y la etiqueta
+    /// validada. Si la etiqueta es de una versión final pero no tiene la forma exacta vX.Y.Z, devuelve la
+    /// página del Release. Si no es de una versión final, lanza ArgumentException.
+    /// </summary>
+    public static string EnlaceDeDescarga(string etiqueta, bool instalada)
+    {
+        if (LeerVersion(etiqueta) is null)
+            throw new ArgumentException("La etiqueta no es de una versión final.", nameof(etiqueta));
+        if (!EtiquetaDeArchivo.IsMatch(etiqueta)) return PrefijoDePagina + etiqueta;
+        var archivo = instalada ? $"LiberadorOneDrive-{etiqueta}-setup.exe" : $"LiberadorOneDrive-{etiqueta}-win-x64.zip";
+        return PrefijoDeDescarga + etiqueta + "/" + archivo;
+    }
+
+    /// <summary>True si en la carpeta de la app está el marcador que deja el instalador.</summary>
+    public static bool EsInstalada(string carpetaDeLaApp) =>
+        File.Exists(Path.Combine(carpetaDeLaApp, MarcadorDeInstalacion));
 
     private static bool EsFalso(JsonElement raiz, string nombre) =>
         raiz.TryGetProperty(nombre, out var campo) && campo.ValueKind == JsonValueKind.False;
