@@ -157,17 +157,47 @@ end;
 
 { ---------------- Instalar / actualizar ---------------- }
 
+{ True si algún archivo de A no está en B o tiene otro SHA-256 (sin entrar en subcarpetas: el servicio es plano). }
+function FaltaOCambiaAlgo(A, B: String): Boolean;
+var
+  Datos: TFindRec;
+begin
+  Result := False;
+  if FindFirst(AddBackslash(A) + '*', Datos) then
+  try
+    repeat
+      if (Datos.Attributes and FILE_ATTRIBUTE_DIRECTORY) = 0 then
+        if not FileExists(AddBackslash(B) + Datos.Name) or
+           (GetSHA256OfFile(AddBackslash(A) + Datos.Name) <> GetSHA256OfFile(AddBackslash(B) + Datos.Name)) then
+        begin
+          Result := True;
+          Exit;
+        end;
+    until not FindNext(Datos);
+  finally
+    FindClose(Datos);
+  end;
+end;
+
+{ True si la copia protegida del servicio no es igual, archivo por archivo, a la que trae esta versión. }
+function ServicioCambio(Carpeta: String): Boolean;
+var
+  Nueva, Protegida: String;
+begin
+  Nueva := AddBackslash(Carpeta) + 'servicio';
+  Protegida := ExtractFileDir(EjecutableProtegido);
+  Result := not FileExists(EjecutableProtegido) or FaltaOCambiaAlgo(Nueva, Protegida) or FaltaOCambiaAlgo(Protegida, Nueva);
+end;
+
 { Si el servicio es de esta carpeta y sus binarios cambiaron, se copian los nuevos a la carpeta protegida. }
 procedure CurStepChanged(CurStep: TSetupStep);
 var
-  Carpeta, Nuevo: String;
+  Carpeta: String;
 begin
   if CurStep <> ssPostInstall then Exit;
   Carpeta := ExpandConstant('{app}');
   if not ServicioEsDe(Carpeta) then Exit;
-  Nuevo := AddBackslash(Carpeta) + 'servicio\LiberadorOneDrive.Service.exe';
-  if FileExists(EjecutableProtegido) and
-     (GetSHA256OfFile(Nuevo) = GetSHA256OfFile(EjecutableProtegido)) then Exit;
+  if not ServicioCambio(Carpeta) then Exit;
 
   if WizardSilent then
   begin

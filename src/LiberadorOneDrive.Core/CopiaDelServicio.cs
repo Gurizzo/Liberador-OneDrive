@@ -10,47 +10,69 @@ namespace LiberadorOneDrive.Core;
 public static class CopiaDelServicio
 {
     /// <summary>
-    /// Copia todos los archivos de <paramref name="origen"/> a <paramref name="destino"/> y borra del destino los
-    /// que ya no están en el origen. Si se indica <paramref name="huellaEsperada"/> (la que se grabó en la app al
-    /// compilar), el origen tiene que tenerla: si alguien cambió los archivos del servicio, no se copia nada.
-    /// Devuelve cuántos archivos copió.
+    /// Copia todos los archivos de <paramref name="origen"/> a <paramref name="destino"/>. Primero copia a una carpeta
+    /// temporal al lado del destino (dentro de la misma carpeta protegida) y comprueba su huella; solo si coincide
+    /// reemplaza el destino (así no quedan archivos viejos). Si algo falla, la copia temporal se borra y el destino
+    /// queda como estaba. Si se indica <paramref name="huellaEsperada"/> (la que se grabó en la app al compilar), esa
+    /// es la referencia; si no, la del origen. Devuelve cuántos archivos copió.
     /// </summary>
     public static int Copiar(string origen, string destino, string? huellaEsperada = null)
     {
         if (!Directory.Exists(origen))
             throw new DirectoryNotFoundException($"No se encontró la carpeta del servicio: {origen}");
+        destino = PathUtil.Normalize(destino);
         if (Enlaces.TieneEnlace(origen) || Enlaces.TieneEnlace(destino))
             throw new IOException("La carpeta del servicio es un enlace o está dentro de uno: no se copia.");
 
         var archivos = ArchivosDe(origen);
         if (archivos.Count == 0) throw new FileNotFoundException($"La carpeta del servicio está vacía: {origen}");
-        var huella = Huella(origen);
-        if (huellaEsperada is not null && !string.Equals(huella, huellaEsperada, StringComparison.OrdinalIgnoreCase))
+        var referencia = huellaEsperada ?? Huella(origen);
+        if (!string.Equals(Huella(origen), referencia, StringComparison.OrdinalIgnoreCase))
             throw new IOException("Los archivos del servicio que están junto a la app no son los de esta versión " +
                                   "(no coincide su SHA-256): no se instalan. Vuelve a descargar la app.");
 
-        Directory.CreateDirectory(destino);
-        var relativos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var archivo in archivos)
+        var nueva = destino + ".nuevo";
+        var vieja = destino + ".viejo";
+        BorrarSiExiste(nueva);
+        BorrarSiExiste(vieja);
+        try
         {
-            var relativo = Path.GetRelativePath(origen, archivo);
-            relativos.Add(relativo);
-            var copia = Path.Combine(destino, relativo);
-            Directory.CreateDirectory(Path.GetDirectoryName(copia)!);
-            if (Enlaces.EsEnlace(copia)) File.Delete(copia); // se borra el enlace, nunca su destino
-            File.Copy(archivo, copia, overwrite: true);
-            if (!MismoContenido(archivo, copia))
-                throw new IOException($"La copia de {relativo} no coincide con el original (SHA-256).");
+            Directory.CreateDirectory(nueva);
+            foreach (var archivo in archivos)
+            {
+                var copia = Path.Combine(nueva, Path.GetRelativePath(origen, archivo));
+                Directory.CreateDirectory(Path.GetDirectoryName(copia)!);
+                File.Copy(archivo, copia, overwrite: false);
+            }
+            // Se compara la copia con la referencia (no con el origen, que alguien pudo cambiar mientras tanto).
+            if (!string.Equals(Huella(nueva), referencia, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("La copia del servicio no coincide con la huella esperada (SHA-256): no se instala.");
+
+            if (Directory.Exists(destino)) Directory.Move(destino, vieja);
+            try
+            {
+                Directory.Move(nueva, destino);
+            }
+            catch
+            {
+                if (Directory.Exists(vieja) && !Directory.Exists(destino)) Directory.Move(vieja, destino); // vuelve la anterior
+                throw;
+            }
         }
-
-        // Lo que quedó de una versión anterior y ya no viene con el servicio se borra.
-        foreach (var viejo in Directory.EnumerateFiles(destino, "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0 }).ToList())
-            if (!relativos.Contains(Path.GetRelativePath(destino, viejo)))
-                File.Delete(viejo);
-
-        if (!string.Equals(Huella(destino), huella, StringComparison.Ordinal))
-            throw new IOException("La copia del servicio no quedó igual al original (SHA-256).");
+        catch
+        {
+            BorrarSiExiste(nueva);
+            throw;
+        }
+        BorrarSiExiste(vieja);
         return archivos.Count;
+    }
+
+    private static void BorrarSiExiste(string carpeta)
+    {
+        if (!Directory.Exists(carpeta)) return;
+        if (Enlaces.EsEnlace(carpeta)) Directory.Delete(carpeta); // solo el enlace
+        else Directory.Delete(carpeta, recursive: true);
     }
 
     private static List<string> ArchivosDe(string carpeta) =>

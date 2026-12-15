@@ -144,6 +144,54 @@ public class PruebasCuentaVirtual
         }
     }
 
+    [TestMethod]
+    public void SiLaCarpetaDeDatosEsUnJunctionSeRecreaYNoSeUsaElDestino()
+    {
+        using var carpeta = new CarpetaDePrueba();
+        var ajena = Directory.CreateDirectory(Path.Combine(carpeta.Raiz, "ajena")).FullName;
+        File.WriteAllText(Path.Combine(ajena, "settings.json"), "{\"Destination\": \"C:\\\\elegida-por-otro\"}");
+        var datos = Path.Combine(carpeta.Raiz, "datos");
+        PruebasSeguridad.CrearJunction(datos, ajena);
+
+        // Mientras es un enlace, la configuración ni se lee ni se guarda.
+        var anterior = AppPaths.DataDir;
+        AppPaths.UseDataDir(datos);
+        try
+        {
+            Assert.AreNotEqual(@"C:\elegida-por-otro", SettingsStore.Load().Destination);
+            Assert.ThrowsExactly<IOException>(() => SettingsStore.Save(new Settings()));
+        }
+        finally
+        {
+            AppPaths.UseDataDir(anterior);
+        }
+
+        try
+        {
+            PermisosDeDatos.Proteger(datos, Servicio, cambiarDueno: false);
+            Assert.IsFalse(Enlaces.EsEnlace(datos), "el junction se quitó y quedó una carpeta de verdad");
+            Assert.IsTrue(new DirectoryInfo(datos).GetAccessControl().AreAccessRulesProtected);
+            Assert.IsTrue(File.Exists(Path.Combine(ajena, "settings.json")), "lo de detrás del enlace no se toca");
+            Assert.IsFalse(new DirectoryInfo(ajena).GetAccessControl().GetAccessRules(true, true, typeof(SecurityIdentifier))
+                .Cast<FileSystemAccessRule>().Any(r => r.IdentityReference.Equals(Servicio)), "ni sus permisos");
+        }
+        finally
+        {
+            DevolverPermisos(datos);
+        }
+    }
+
+    [TestMethod]
+    public void SiElPadreDeLaCarpetaDeDatosEsUnEnlaceNoSeTocaNada()
+    {
+        using var carpeta = new CarpetaDePrueba();
+        var ajena = Directory.CreateDirectory(Path.Combine(carpeta.Raiz, "ajena")).FullName;
+        var padre = Path.Combine(carpeta.Raiz, "ProgramData-falso");
+        PruebasSeguridad.CrearJunction(padre, ajena);
+        Assert.ThrowsExactly<IOException>(() => PermisosDeDatos.Proteger(Path.Combine(padre, "LiberadorOneDrive"), Servicio, cambiarDueno: false));
+        Assert.AreEqual(0, Directory.EnumerateFileSystemEntries(ajena).Count());
+    }
+
     // ───────── Carpetas de origen y destino ─────────
 
     [TestMethod]
@@ -208,6 +256,40 @@ public class PruebasCuentaVirtual
         Assert.AreEqual(4, cuentas.Distinct().Count(), "SYSTEM, Administradores, la persona y el servicio");
     }
 
+    [TestMethod]
+    public void UnDestinoQueOtrosPuedenModificarSeDetectaYSeCierra()
+    {
+        using var carpeta = new CarpetaDePrueba();
+        using var yo = WindowsIdentity.GetCurrent();
+        var destino = Directory.CreateDirectory(Path.Combine(carpeta.Raiz, "Xbox multimedia")).FullName;
+        File.WriteAllText(Path.Combine(destino, "clip.mp4"), "clip");
+        Assert.IsTrue(PermisosDeCarpetas.EstaCerrada(destino, Servicio, yo.User!), "la carpeta temporal es solo mía");
+
+        // Lo que pasa con una carpeta creada en la raíz de C:\ (hereda «Modificar» para usuarios autenticados).
+        var seguridad = new DirectoryInfo(destino).GetAccessControl();
+        seguridad.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null),
+            FileSystemRights.Modify, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None,
+            AccessControlType.Allow));
+        new DirectoryInfo(destino).SetAccessControl(seguridad);
+        Assert.IsFalse(PermisosDeCarpetas.EstaCerrada(destino, Servicio, yo.User!));
+
+        PermisosDeCarpetas.Cerrar(destino, Servicio, yo.User!, cambiarDueno: false);
+        Assert.IsTrue(PermisosDeCarpetas.EstaCerrada(destino, Servicio, yo.User!));
+        Assert.IsTrue(PermisosDeDatos.PuedeEscribir(new DirectoryInfo(destino).GetAccessControl(), Servicio));
+        Assert.AreEqual("clip", File.ReadAllText(Path.Combine(destino, "clip.mp4")), "los archivos no se tocan");
+        Assert.IsTrue(PermisosDeCarpetas.Quitar(destino, Servicio), "el permiso del servicio se puede quitar igual que el que da Conceder");
+    }
+
+    [TestMethod]
+    public void CreadorPropietarioNoCuentaComoOtro()
+    {
+        var seguridad = new DirectorySecurity();
+        seguridad.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.CreatorOwnerSid, null),
+            FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+            PropagationFlags.InheritOnly, AccessControlType.Allow));
+        Assert.IsFalse(PermisosDeDatos.OtrosPuedenEscribir(seguridad, null));
+    }
+
     // ───────── Huella del servicio ─────────
 
     [TestMethod]
@@ -241,6 +323,12 @@ public class PruebasCuentaVirtual
         Assert.AreEqual(1, CopiaDelServicio.Copiar(origen, destino, huella));
         Assert.IsFalse(File.Exists(Path.Combine(destino, "vieja.dll")), "lo que ya no viene con el servicio se borra");
         Assert.AreEqual(huella, CopiaDelServicio.Huella(destino));
+        Assert.IsFalse(Directory.Exists(destino + ".nuevo") || Directory.Exists(destino + ".viejo"), "no quedan temporales");
+
+        File.WriteAllText(Path.Combine(origen, AppPaths.ServiceExeName), "otra cosa");
+        Assert.ThrowsExactly<IOException>(() => CopiaDelServicio.Copiar(origen, destino, huella));
+        Assert.AreEqual("binario", File.ReadAllText(Path.Combine(destino, AppPaths.ServiceExeName)), "la copia buena queda");
+        Assert.IsFalse(Directory.Exists(destino + ".nuevo"));
     }
 
     // ───────── Registros y estado ─────────

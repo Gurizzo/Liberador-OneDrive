@@ -67,18 +67,21 @@ public static class ServiceManager
     /// Instala el servicio. Si <paramref name="account"/> es null usa la cuenta virtual «NT SERVICE\LiberadorOneDrive»
     /// (sin contraseña, solo escribe donde se le da permiso). Devuelve avisos para mostrar (carpetas sin permiso).
     /// </summary>
-    public static IReadOnlyList<string> Install(string? account, string? password)
+    public static ResultadoDePermisos Install(string? account, string? password)
     {
         if (DemoMode.Enabled)
         {
             Thread.Sleep(900);
             DemoMode.State = ServiceState.Detenido;
             Log.Info($"Servicio instalado (simulado, cuenta: {CuentaVirtual.Nombre(AppPaths.ServiceName)}).");
-            return [];
+            return new ResultadoDePermisos([], null);
         }
 
         if (!File.Exists(ServiceExePath))
             throw new FileNotFoundException($"No se encontró {AppPaths.ServiceExeName} junto a la aplicación.", ServiceExePath);
+        // Antes de copiar nada ni tocar el registro: si ya hay un servicio con este nombre, no se pisa.
+        if (RutaRegistrada() is not null || Find() is not null)
+            throw new InvalidOperationException("El servicio ya está instalado.");
 
         SecurityIdentifier sidDelServicio;
         if (!string.IsNullOrWhiteSpace(account))
@@ -97,6 +100,9 @@ public static class ServiceManager
             password = null;
             sidDelServicio = CuentaVirtual.Sid(AppPaths.ServiceName);
         }
+
+        // Si la carpeta de datos no se puede asegurar (por ejemplo, alguien dejó un enlace), no se instala nada.
+        AsegurarCarpetaDeDatos(sidDelServicio);
 
         // Windows ejecuta una copia en Archivos de programa, donde solo escriben los administradores:
         // la carpeta de la app (por usuario o portable) la puede cambiar cualquiera que use la cuenta.
@@ -141,7 +147,7 @@ public static class ServiceManager
         Log.Info($"Servicio instalado (cuenta: {account}).");
 
         // Permisos: lectura de la configuración, escritura solo en status.json, logs y las carpetas elegidas.
-        EnsureDataDirAccess(sidDelServicio);
+        AsegurarCarpetaDeDatos(sidDelServicio);
         return AplicarPermisosDeCarpetas(SettingsStore.Load(), sidDelServicio);
     }
 
@@ -149,10 +155,12 @@ public static class ServiceManager
     /// Quita el servicio que haya (por ejemplo el de la v1.0.0, que corría como LocalSystem desde la carpeta de la
     /// app) y lo vuelve a instalar con la cuenta virtual (o la cuenta indicada) desde la copia protegida.
     /// </summary>
-    public static IReadOnlyList<string> Reinstalar(string? account, string? password)
+    public static ResultadoDePermisos Reinstalar(string? account, string? password)
     {
-        // Con otra cuenta, la contraseña se comprueba antes de quitar el servicio que funciona.
+        // Con otra cuenta, la contraseña se comprueba antes de quitar el servicio que funciona; y la carpeta de
+        // datos se asegura antes también, para no quedar sin servicio si no se puede.
         if (!string.IsNullOrWhiteSpace(account)) TestCredentials(account, password ?? "");
+        AsegurarCarpetaDeDatos(string.IsNullOrWhiteSpace(account) ? CuentaVirtual.Sid(AppPaths.ServiceName) : SidDeCuenta(account));
         Uninstall();
         // «sc delete» deja el servicio marcado para borrar hasta que se cierran sus handles.
         for (var i = 0; i < 60 && RutaRegistrada() is not null; i++) Thread.Sleep(250);
@@ -221,13 +229,15 @@ public static class ServiceManager
 
     /// <summary>
     /// Da a la cuenta del servicio permiso «Modificar» en las carpetas de origen y destino de la configuración y se
-    /// lo quita a las que ya no se usan (las anota en HKLM\SOFTWARE\LiberadorOneDrive). Si el destino no existe, lo
-    /// crea con permisos propios. Con LocalSystem no hace nada. Devuelve avisos para mostrar.
+    /// lo quita a las que ya no se usan. Las anota en HKLM\SOFTWARE\LiberadorOneDrive ANTES de dar el permiso, para
+    /// poder quitarlo aunque la app se cierre a mitad de camino. Si el destino no existe, lo crea con permisos
+    /// propios; si existe y otros usuarios pueden escribir en él, lo devuelve en <see cref="ResultadoDePermisos.DestinoAbierto"/>
+    /// para ofrecer cerrarlo. Con LocalSystem no hace nada.
     /// </summary>
-    public static IReadOnlyList<string> AplicarPermisosDeCarpetas(Settings settings, SecurityIdentifier? sid)
+    public static ResultadoDePermisos AplicarPermisosDeCarpetas(Settings settings, SecurityIdentifier? sid)
     {
         var avisos = new List<string>();
-        if (DemoMode.Enabled || sid is null) return avisos;
+        if (DemoMode.Enabled || sid is null) return new ResultadoDePermisos(avisos, null);
 
         var carpetas = new List<string>();
         void Sumar(bool activa, string ruta)
@@ -239,20 +249,33 @@ public static class ServiceManager
         Sumar(settings.MoveVideos, settings.VideosSource);
         Sumar(settings.MoveImages, settings.ImagesSource);
         Sumar(true, settings.Destination);
+        var destino = RutasProtegidas.FormaValida(settings.Destination?.Trim()) ? PathUtil.Normalize(settings.Destination!) : null;
 
-        if (RutasProtegidas.FormaValida(settings.Destination?.Trim()) && !Directory.Exists(settings.Destination))
+        using var yo = WindowsIdentity.GetCurrent();
+        if (destino is not null && !Directory.Exists(destino))
         {
             try
             {
-                using var yo = WindowsIdentity.GetCurrent();
-                if (PermisosDeCarpetas.CrearDestino(settings.Destination!.Trim(), sid, yo.User!))
-                    Log.Info($"Carpeta de destino creada con permisos propios: {settings.Destination}");
+                if (PermisosDeCarpetas.CrearDestino(destino, sid, yo.User!))
+                    Log.Info($"Carpeta de destino creada con permisos propios: {destino}");
             }
             catch (Exception ex)
             {
-                avisos.Add($"No se pudo crear la carpeta de destino {settings.Destination}: {ex.Message}");
+                avisos.Add($"No se pudo crear la carpeta de destino {destino}: {ex.Message}");
             }
         }
+
+        // Si cambió la cuenta del servicio, primero se le quita el permiso a la anterior.
+        var (anteriores, sidAnterior) = LeerCarpetasConPermiso();
+        var mismaCuenta = sidAnterior is not null && sidAnterior.Equals(sid);
+        if (!mismaCuenta && sidAnterior is not null)
+        {
+            foreach (var anterior in anteriores) QuitarPermiso(anterior, sidAnterior);
+            anteriores = [];
+        }
+
+        var existentes = carpetas.Where(Directory.Exists).ToList();
+        AnotarCarpetasConPermiso(anteriores.Union(existentes, StringComparer.OrdinalIgnoreCase).ToList(), sid);
 
         var concedidas = new List<string>();
         foreach (var carpeta in carpetas)
@@ -273,25 +296,55 @@ public static class ServiceManager
             }
         }
 
-        var (anteriores, sidAnterior) = LeerCarpetasConPermiso();
+        var quedan = new List<string>(concedidas);
         foreach (var anterior in anteriores)
         {
-            var mismaCuenta = sidAnterior is not null && sidAnterior.Equals(sid);
-            if (mismaCuenta && concedidas.Contains(anterior, StringComparer.OrdinalIgnoreCase)) continue;
+            if (concedidas.Contains(anterior, StringComparer.OrdinalIgnoreCase)) continue;
+            if (!QuitarPermiso(anterior, sid)) quedan.Add(anterior); // se vuelve a intentar la próxima vez
+        }
+        // Una carpeta que falló al conceder pudo quedar con el permiso: sigue anotada.
+        quedan.AddRange(existentes.Where(c => !quedan.Contains(c, StringComparer.OrdinalIgnoreCase)));
+        AnotarCarpetasConPermiso(quedan, sid);
+
+        string? abierto = null;
+        if (destino is not null && Directory.Exists(destino))
+        {
             try
             {
-                if (sidAnterior is not null && PermisosDeCarpetas.Quitar(anterior, sidAnterior))
-                    Log.Info($"Se quitó el permiso del servicio en {anterior} (ya no se usa).");
+                if (!PermisosDeCarpetas.EstaCerrada(destino, sid, yo.User!)) abierto = destino;
             }
             catch (Exception ex)
             {
-                Log.Warn($"No se pudo quitar el permiso del servicio en {anterior}: {ex.Message}");
-                if (mismaCuenta) concedidas.Add(anterior); // se vuelve a intentar la próxima vez
+                avisos.Add($"No se pudieron revisar los permisos de {destino}: {ex.Message}");
             }
         }
-        AnotarCarpetasConPermiso(concedidas, sid);
+        if (abierto is not null)
+            Log.Warn($"Otros usuarios pueden escribir en la carpeta de destino {abierto} (o no es tuya ni de Administradores).");
         foreach (var aviso in avisos) Log.Warn(aviso);
-        return avisos;
+        return new ResultadoDePermisos(avisos, abierto);
+    }
+
+    /// <summary>Deja la carpeta de destino solo para ti, el sistema, Administradores y el servicio (lo pide la persona).</summary>
+    public static void CerrarDestino(string carpeta)
+    {
+        if (DemoMode.Enabled) return;
+        using var yo = WindowsIdentity.GetCurrent();
+        PermisosDeCarpetas.Cerrar(carpeta, SidDelServicioInstalado(), yo.User!);
+        Log.Info($"Permisos de la carpeta de destino cerrados: {carpeta}");
+    }
+
+    private static bool QuitarPermiso(string carpeta, SecurityIdentifier sid)
+    {
+        try
+        {
+            if (PermisosDeCarpetas.Quitar(carpeta, sid)) Log.Info($"Se quitó el permiso del servicio en {carpeta} (ya no se usa).");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"No se pudo quitar el permiso del servicio en {carpeta}: {ex.Message}");
+            return false;
+        }
     }
 
     /// <summary>Quita el permiso del servicio en todas las carpetas donde la app lo puso (al desinstalar).</summary>
@@ -374,10 +427,18 @@ public static class ServiceManager
             Log.Info("Servicio desinstalado (simulado).");
             return;
         }
-        Stop();
+        try
+        {
+            Stop();
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("No se pudo detener el servicio; se quita igual: " + ex.Message);
+        }
+        // Si Windows no lo quita, el servicio sigue usando su copia y sus permisos: no se toca nada más.
         RunSc($"delete {AppPaths.ServiceName}");
         Log.Info("Servicio desinstalado.");
-        // Cada paso por separado: que falle uno no deja sin hacer los demás.
+        // Desde acá, cada paso por separado: que falle uno no deja sin hacer los demás.
         try
         {
             QuitarPermisosDeCarpetas();
@@ -407,11 +468,11 @@ public static class ServiceManager
     /// <summary>Detiene el servicio, copia los binarios nuevos desde la carpeta de la app (verificados) y lo vuelve a iniciar si estaba en marcha.</summary>
     public static void Actualizar()
     {
+        var sid = SidDelServicioInstalado();
+        AsegurarCarpetaDeDatos(sid); // si no se puede, no se actualiza nada
         var estabaEnMarcha = GetState() == ServiceState.EnEjecucion;
         Stop();
         var copiados = CopiarServicio();
-        var sid = SidDelServicioInstalado();
-        EnsureDataDirAccess(sid);
         AplicarPermisosDeCarpetas(SettingsStore.Load(), sid);
         Log.Info($"Servicio actualizado en {AppPaths.CarpetaServicioProtegida} ({copiados} archivo(s), SHA-256 verificado).");
         if (estabaEnMarcha) Start();
@@ -496,9 +557,26 @@ public static class ServiceManager
     /// «Modificar» solo en status.json y logs. Quita el permiso de modificación para todos los usuarios que ponía
     /// la v1.0.0.
     /// </summary>
-    public static void EnsureDataDirAccess() => EnsureDataDirAccess(SidDelServicioInstalado());
+    /// <returns>False si no se pudo (queda anotado en el registro).</returns>
+    public static bool EnsureDataDirAccess()
+    {
+        try
+        {
+            AsegurarCarpetaDeDatos(SidDelServicioInstalado());
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn(ex.Message);
+            return false;
+        }
+    }
 
-    public static void EnsureDataDirAccess(SecurityIdentifier? sid)
+    /// <summary>
+    /// Como <see cref="EnsureDataDirAccess()"/>, pero lanza si no se puede: antes de guardar, instalar o actualizar,
+    /// así nunca se escribe ni se lee la configuración a través de un enlace o de una carpeta ajena.
+    /// </summary>
+    public static void AsegurarCarpetaDeDatos(SecurityIdentifier? sid)
     {
         if (DemoMode.Enabled) return;
         try
@@ -507,7 +585,9 @@ public static class ServiceManager
         }
         catch (Exception ex)
         {
-            Log.Warn("No se pudieron ajustar los permisos de la carpeta de datos: " + ex.Message);
+            throw new InvalidOperationException(
+                $"No se pudo asegurar la carpeta de datos {AppPaths.DataDir} ({ex.Message}). No se guarda, instala ni " +
+                "actualiza nada hasta resolverlo: si es un enlace o tiene permisos raros, bórrala como administrador.", ex);
         }
     }
 
@@ -547,6 +627,10 @@ public static class ServiceManager
         ValidateCredentials(account, password);
     }
 
+    private const string CuentaAdministradora =
+        "Esa cuenta es de administrador: el servicio tendría los mismos permisos que un administrador. Usa la cuenta " +
+        "propia del servicio (deja la casilla sin marcar) o una cuenta estándar, sin permisos de administrador.";
+
     /// <summary>
     /// Verifica usuario y contraseña con LogonUser (tipo "servicio"). Lanza una excepción
     /// con un mensaje claro si Windows rechaza las credenciales.
@@ -570,7 +654,18 @@ public static class ServiceManager
 
         if (Native.LogonUser(user, domain, password, Native.LOGON32_LOGON_SERVICE, Native.LOGON32_PROVIDER_DEFAULT, out var token))
         {
-            Native.CloseHandle(token);
+            try
+            {
+                // Una cuenta de administrador no sirve para el servicio: con ella, cualquier carrera con enlaces
+                // al mover archivos tendría permisos de administrador.
+                using var identidad = new WindowsIdentity(token);
+                if (new WindowsPrincipal(identidad).IsInRole(WindowsBuiltInRole.Administrator))
+                    throw new InvalidOperationException(CuentaAdministradora);
+            }
+            finally
+            {
+                Native.CloseHandle(token);
+            }
             return;
         }
 
@@ -719,3 +814,6 @@ public static class ServiceManager
         public static extern bool CloseHandle(IntPtr handle);
     }
 }
+
+/// <summary>Resultado de dar permisos al servicio: avisos para mostrar y, si hace falta, el destino que conviene cerrar.</summary>
+public sealed record ResultadoDePermisos(IReadOnlyList<string> Avisos, string? DestinoAbierto);

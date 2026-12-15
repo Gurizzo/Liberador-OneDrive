@@ -16,6 +16,12 @@ public static class SettingsStore
     {
         try
         {
+            // Nunca se lee la configuración a través de un enlace: podría elegir las carpetas otra persona.
+            if (Enlaces.TieneEnlace(AppPaths.DataDir))
+            {
+                Log.Warn($"{AppPaths.DataDir} es un enlace o está dentro de uno: no se lee la configuración.");
+                return new Settings();
+            }
             if (File.Exists(AppPaths.SettingsFile))
             {
                 var json = File.ReadAllText(AppPaths.SettingsFile, Encoding.UTF8);
@@ -31,6 +37,8 @@ public static class SettingsStore
 
     public static void Save(Settings settings)
     {
+        if (Enlaces.TieneEnlace(AppPaths.DataDir))
+            throw new IOException($"{AppPaths.DataDir} es un enlace o está dentro de uno: no se guarda la configuración.");
         Directory.CreateDirectory(AppPaths.DataDir);
         AtomicFile.WriteAllText(AppPaths.SettingsFile, JsonSerializer.Serialize(settings, JsonOptions));
     }

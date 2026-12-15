@@ -6,15 +6,17 @@
 
 ### Seguridad
 
-- **El servicio ya no corre como SYSTEM**: se instala con la cuenta virtual `NT SERVICE\LiberadorOneDrive`, sin contraseña. La app le da «Modificar» solo en las carpetas de origen y destino (y se lo quita a las que dejan de usarse y al desinstalar), y en `C:\ProgramData\LiberadorOneDrive` solo puede escribir `status.json` y la carpeta `logs`. La opción «Usar otra cuenta con contraseña» recibe los mismos permisos.
+- **El servicio ya no corre como SYSTEM**: se instala con la cuenta virtual `NT SERVICE\LiberadorOneDrive`, sin contraseña. La app le da «Modificar» solo en las carpetas de origen y destino (y se lo quita a las que dejan de usarse y al desinstalar), y en `C:\ProgramData\LiberadorOneDrive` solo puede escribir `status.json` y la carpeta `logs`. La opción «Usar otra cuenta con contraseña» recibe los mismos permisos y rechaza las cuentas de administrador. «Ejecutar ahora» ya no mueve archivos desde la app (que corre como administrador): si el servicio está detenido, ofrece iniciarlo.
 - Botón **Reinstalar servicio** para pasar un servicio de la v1.0.0 (SYSTEM, desde la carpeta de la app) a la cuenta virtual.
-- Si la carpeta de destino no existe, la app la crea con permisos propios (sin heredar el «Modificar» para todos los usuarios de la raíz de `C:\`).
+- Si la carpeta de destino no existe, la app la crea con permisos propios (sin heredar el «Modificar» para todos los usuarios de la raíz de `C:\`). Si ya existe y otros usuarios pueden escribir en ella, ofrece cerrarla.
+- Si `C:\ProgramData\LiberadorOneDrive` es un enlace, la app lo quita y crea la carpeta de verdad; si no puede asegurarla, no lee ni guarda la configuración, no instala y no actualiza.
 - La carpeta `C:\ProgramData\LiberadorOneDrive` queda solo para SYSTEM y Administradores; el resto de los usuarios y el servicio solo leen. La app quita el permiso «Modificar» para usuarios autenticados que dejaba la v1.0.0 y borra lo que haya adentro que sea un enlace o un archivo con varios enlaces duros. Los permisos se ponen por handle, sin seguir enlaces; lo que no se puede ajustar se borra.
 - La app y el servicio escriben registros separados (`app.log` y `logs\servicio.log`); la app nunca escribe donde puede escribir el servicio, y lo que borra en `logs` lo hace por handle comprobando la ruta real. «Ejecutar ahora» ya no necesita que el servicio borre nada: mira la fecha de `run-now.flag`.
 - El servicio se copia a `C:\Program Files\Liberador OneDrive\servicio` y Windows lo ejecuta desde ahí, no desde la carpeta de la app. Antes de copiarlo, la app comprueba la huella SHA-256 de sus archivos, grabada al compilar; los archivos viejos que ya no vienen con el servicio se borran.
 - Las carpetas tienen que tener la forma `X:\carpeta`: se rechazan rutas de red, `\\?\`, `\\.\` y `:` después de la unidad (flujos alternativos). El servicio rechaza orígenes y destinos dentro de Windows, Archivos de programa y ProgramData, y no sigue enlaces simbólicos, junctions ni unidades de `subst` (compara la ruta real con `GetFinalPathNameByHandle`).
 - La app ya no extrae DLL nativas en `%TEMP%`: van sueltas junto al `.exe`.
-- Desinstalar el servicio quita los permisos, la copia y la clave del registro por separado: si falla un paso, los demás se hacen igual.
+- Desinstalar el servicio: si no se puede detener, se quita igual; si Windows no lo quita, no se toca nada más (sigue usando su copia y sus permisos). Una vez quitado, borra los permisos, la copia y la clave del registro por separado: si falla un paso, los demás se hacen igual. Las carpetas se anotan antes de darles permiso, para poder quitarlo siempre.
+- La copia del servicio se hace en una carpeta temporal dentro de Archivos de programa y solo reemplaza la anterior si coincide la huella. Instalar con un servicio ya instalado no toca nada. El instalador compara todos los archivos del servicio, no solo el `.exe`.
 
 ### Instalador y descarga
 

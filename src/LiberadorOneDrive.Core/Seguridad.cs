@@ -167,8 +167,13 @@ public static class PermisosDeDatos
     /// </summary>
     public static void Proteger(string carpeta, SecurityIdentifier? cuentaDelServicio, bool cambiarDueno = true)
     {
-        if (Enlaces.EsEnlace(carpeta) || Enlaces.TieneEnlace(carpeta))
-            throw new IOException($"{carpeta} es un enlace o está dentro de uno: no se cambian sus permisos.");
+        carpeta = PathUtil.Normalize(carpeta);
+        var padre = Path.GetDirectoryName(carpeta);
+        if (padre is null || Enlaces.TieneEnlace(padre))
+            throw new IOException($"{padre} es un enlace o está dentro de uno: no se usa {carpeta}.");
+        // En ProgramData cualquier usuario puede crear carpetas: si alguien dejó un enlace (o un archivo) con este
+        // nombre, se borra el enlace (nunca su destino) y se crea una carpeta de verdad.
+        QuitarSiNoEsCarpetaComun(carpeta);
         Directory.CreateDirectory(carpeta);
         var dueno = cambiarDueno ? Administradores : null;
         var conCuentaPropia = cuentaDelServicio is not null && !EsDelSistema(cuentaDelServicio);
@@ -180,6 +185,11 @@ public static class PermisosDeDatos
             var datos = ManejoSeguro.LeerDatos(h);
             if (datos.EsReparse || !datos.EsCarpeta) throw new IOException($"{carpeta} no es una carpeta común: no se cambian sus permisos.");
             ManejoSeguro.AplicarSeguridad(h, PermisosDeLaCarpeta(cuentaDelServicio), protegida: true, dueno);
+            // Se comprueba lo que quedó: sin enlaces y con dueño SYSTEM o Administradores.
+            var quedo = ManejoSeguro.LeerSeguridad(h);
+            if (ManejoSeguro.LeerDatos(h).EsReparse ||
+                (cambiarDueno && (quedo.Owner is null || !EsDelSistema(quedo.Owner))))
+                throw new IOException($"No se pudo dejar {carpeta} a nombre de Administradores.");
         }
 
         // Desde acá solo SYSTEM y Administradores pueden crear cosas en la carpeta principal.
@@ -189,6 +199,16 @@ public static class PermisosDeDatos
         if (conCuentaPropia)
             foreach (var creado in CrearLoDelServicio(carpeta))
                 Ajustar(creado, cuentaDelServicio, dueno, nivel: 0);
+    }
+
+    private static void QuitarSiNoEsCarpetaComun(string carpeta)
+    {
+        using var h = ManejoSeguro.AbrirSinSeguir(carpeta, ManejoSeguro.Borrar);
+        if (h is null) return;
+        var datos = ManejoSeguro.LeerDatos(h);
+        if (datos.EsCarpeta && !datos.EsReparse) return;
+        ManejoSeguro.BorrarPorHandle(h); // si es un enlace, se borra el enlace y no su destino
+        Log.Warn($"{carpeta} era un enlace o un archivo: se quitó y se crea la carpeta de datos de nuevo.");
     }
 
     /// <summary>
@@ -283,9 +303,14 @@ public static class PermisosDeDatos
     private static bool EsTemporalViejo(string nombre, int nivel) =>
         nivel == 0 && nombre.EndsWith(".json.tmp", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>True si algún usuario que no sea SYSTEM, Administradores o la cuenta del servicio puede escribir.</summary>
-    public static bool OtrosPuedenEscribir(FileSystemSecurity seguridad, SecurityIdentifier? cuentaDelServicio)
+    /// <summary>
+    /// True si algún usuario que no sea SYSTEM, Administradores, la cuenta del servicio o <paramref name="persona"/>
+    /// puede escribir (CREATOR OWNER no cuenta: es quien crea cada cosa).
+    /// </summary>
+    public static bool OtrosPuedenEscribir(FileSystemSecurity seguridad, SecurityIdentifier? cuentaDelServicio,
+        SecurityIdentifier? persona = null)
     {
+        var creador = new SecurityIdentifier(WellKnownSidType.CreatorOwnerSid, null);
         const FileSystemRights escritura = FileSystemRights.WriteData | FileSystemRights.AppendData |
             FileSystemRights.WriteAttributes | FileSystemRights.WriteExtendedAttributes | FileSystemRights.Delete |
             FileSystemRights.DeleteSubdirectoriesAndFiles | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership;
@@ -293,7 +318,7 @@ public static class PermisosDeDatos
         {
             if (regla.AccessControlType != AccessControlType.Allow) continue;
             var sid = (SecurityIdentifier)regla.IdentityReference;
-            if (EsDelSistema(sid) || (cuentaDelServicio is not null && sid.Equals(cuentaDelServicio))) continue;
+            if (EsDelSistema(sid) || sid.Equals(creador) || sid == cuentaDelServicio || sid == persona) continue;
             if ((regla.FileSystemRights & escritura) != 0) return true;
         }
         return false;
@@ -394,6 +419,51 @@ public static class PermisosDeCarpetas
             Permitir(cuentaDelServicio, FileSystemRights.Modify);
         new DirectoryInfo(carpeta).Create(seguridad);
         if (Enlaces.TieneEnlace(carpeta)) throw new IOException($"{carpeta} quedó detrás de un enlace.");
+        // Si otro la creó justo antes (Create no falla si ya existe), no es nuestra: lo dice EstaCerrado.
         return true;
+    }
+
+    /// <summary>
+    /// True si la carpeta (abierta por handle, sin seguir enlaces) es de SYSTEM, Administradores o
+    /// <paramref name="persona"/> y nadie más que ellos y el servicio puede escribir en ella.
+    /// </summary>
+    public static bool EstaCerrada(string carpeta, SecurityIdentifier? cuentaDelServicio, SecurityIdentifier persona)
+    {
+        using var h = ManejoSeguro.AbrirVerificado(carpeta, ManejoSeguro.LeerPermisos)
+                      ?? throw new DirectoryNotFoundException($"No existe la carpeta {carpeta}.");
+        if (ManejoSeguro.LeerDatos(h).EsEnlace) return false;
+        var sd = ManejoSeguro.LeerSeguridad(h);
+        if (sd.Owner is null || !(PermisosDeDatos.EsDelSistema(sd.Owner) || sd.Owner.Equals(persona))) return false;
+        var bytes = new byte[sd.BinaryLength];
+        sd.GetBinaryForm(bytes, 0);
+        var seguridad = new DirectorySecurity();
+        seguridad.SetSecurityDescriptorBinaryForm(bytes, AccessControlSections.Owner | AccessControlSections.Access);
+        return !PermisosDeDatos.OtrosPuedenEscribir(seguridad, cuentaDelServicio, persona);
+    }
+
+    /// <summary>
+    /// Deja la carpeta solo para SYSTEM, Administradores, <paramref name="persona"/> (control total) y el servicio
+    /// (Modificar), sin heredar, con dueño Administradores. Por handle y sin seguir enlaces. Lo de adentro hereda
+    /// esos permisos (las reglas propias de cada archivo, si las hay, quedan).
+    /// </summary>
+    public static void Cerrar(string carpeta, SecurityIdentifier? cuentaDelServicio, SecurityIdentifier persona, bool cambiarDueno = true)
+    {
+        if (!RutasProtegidas.FormaValida(carpeta) || RutasProtegidas.EsProtegida(carpeta) || Enlaces.TieneEnlace(carpeta))
+            throw new IOException($"{carpeta} no es una ruta local válida o pasa por un enlace.");
+        using var h = ManejoSeguro.AbrirVerificado(carpeta, ManejoSeguro.LeerPermisos | ManejoSeguro.CambiarPermisos |
+                                                            (cambiarDueno ? ManejoSeguro.CambiarDueno : 0))
+                      ?? throw new DirectoryNotFoundException($"No existe la carpeta {carpeta}.");
+        var datos = ManejoSeguro.LeerDatos(h);
+        if (!datos.EsCarpeta || datos.EsEnlace) throw new IOException($"{carpeta} no es una carpeta común.");
+        var reglas = new List<(SecurityIdentifier, FileSystemRights, bool)>
+        {
+            (new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), FileSystemRights.FullControl, true),
+            (new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null), FileSystemRights.FullControl, true),
+            (persona, FileSystemRights.FullControl, true),
+        };
+        if (cuentaDelServicio is not null && !PermisosDeDatos.EsDelSistema(cuentaDelServicio))
+            reglas.Add((cuentaDelServicio, Derechos, true));
+        ManejoSeguro.AplicarSeguridad(h, ManejoSeguro.CrearAcl(reglas.ToArray()), protegida: true,
+            cambiarDueno ? new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null) : null);
     }
 }
