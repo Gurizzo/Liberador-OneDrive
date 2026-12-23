@@ -6,7 +6,6 @@ namespace LiberadorOneDrive.Core;
 /// </summary>
 public static class AppPaths
 {
-    public const string NombreTarea = "LiberadorOneDrive";
     public const string AppExeName = "LiberadorOneDrive.exe";
 
     // Instalaciones 1.0.0 y 1.1.0: servicio de Windows. Solo se usan para migrar y quitar lo viejo.

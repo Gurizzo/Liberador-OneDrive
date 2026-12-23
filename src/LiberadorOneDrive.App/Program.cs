@@ -5,7 +5,7 @@ namespace LiberadorOneDrive.App;
 
 /// <summary>
 /// Punto de entrada. «--tarea» es lo que corre la tarea programada: sin ventana y sin cargar WPF.
-/// «--orden-tarea detener|quitar» la usa el instalador (con el usuario, sin permisos de administrador).
+/// «--orden-tarea detener|iniciar|quitar» la usa el instalador (con el usuario, sin permisos de administrador).
 /// </summary>
 public static class Program
 {
@@ -24,7 +24,9 @@ public static class Program
         if (indice >= 0)
         {
             Log.Source = "instalador";
-            return OrdenDeTarea(indice + 1 < args.Length ? args[indice + 1].ToLowerInvariant() : "");
+            var nombre = Array.FindIndex(args, a => a.Equals(TareaProgramada.ArgumentoDeNombre, StringComparison.OrdinalIgnoreCase));
+            return OrdenDeTarea(indice + 1 < args.Length ? args[indice + 1].ToLowerInvariant() : "",
+                nombre >= 0 && nombre + 1 < args.Length ? args[nombre + 1] : null);
         }
 
         return AbrirVentana();
@@ -40,23 +42,27 @@ public static class Program
     }
 
     /// <summary>
-    /// 0 si salió bien (o no había nada), 1 si falló, 2 si la tarea es de otra copia de la app (no se toca) y
-    /// 3 si la orden no existe.
+    /// 0 si salió bien (o no había nada), 1 si falló, 2 si la tarea es de otra copia de la app (no se toca), 3 si la
+    /// orden no existe y 10 si «detener» frenó una tarea que estaba corriendo (el instalador la vuelve a iniciar).
     /// </summary>
-    private static int OrdenDeTarea(string orden)
+    private static int OrdenDeTarea(string orden, string? nombre)
     {
-        if (orden is not ("detener" or "quitar")) return 3;
+        if (orden is not ("detener" or "quitar" or "iniciar")) return 3;
         try
         {
-            switch (TareaProgramada.Estado(Environment.ProcessPath!).Estado)
+            var (estado, _) = TareaProgramada.Estado(Environment.ProcessPath!, nombre);
+            switch (estado)
             {
                 case EstadoDeLaTarea.NoInstalada: return 0;
                 case EstadoDeLaTarea.OtraCopia: return 2;
                 case EstadoDeLaTarea.Desconocido: return 1;
             }
-            if (orden == "detener") TareaProgramada.Detener(); else TareaProgramada.Quitar();
-            Log.Info($"Instalador: tarea {(orden == "detener" ? "detenida" : "quitada")}.");
-            return 0;
+            var corria = estado == EstadoDeLaTarea.Corriendo;
+            if (orden == "iniciar") TareaProgramada.Iniciar(nombre);
+            else if (orden == "detener") TareaProgramada.Detener(nombre);
+            else TareaProgramada.Quitar(nombre);
+            Log.Info($"Instalador: orden «{orden}» cumplida.");
+            return orden == "detener" && corria ? 10 : 0;
         }
         catch (Exception ex)
         {

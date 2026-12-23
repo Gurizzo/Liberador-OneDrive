@@ -1,5 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using Microsoft.Win32;
 
@@ -7,25 +9,35 @@ namespace LiberadorOneDrive.Core;
 
 /// <summary>
 /// Quita lo que dejaron la v1.0.0 y la v1.1.0: el servicio de Windows, los permisos que se le dieron en las carpetas,
-/// la clave de HKLM, la copia de Archivos de programa y la carpeta de datos de ProgramData. Hace falta administrador,
-/// así que lo hace un PowerShell elevado con un guion que se pasa por la línea de comandos: no se ejecuta ningún
-/// archivo que un programa sin privilegios pueda cambiar (ni la app, que está en una carpeta del usuario).
+/// la clave de HKLM y la copia de Archivos de programa. Hace falta administrador, así que lo hace un PowerShell
+/// elevado con un guion que se pasa por la línea de comandos, sin ejecutar archivos de la app (que está en una
+/// carpeta del usuario). No borra C:\ProgramData\LiberadorOneDrive: esa carpeta se conserva (se puede borrar a mano).
 /// </summary>
 public static class ServicioAnterior
 {
-    /// <summary>Resultado de <see cref="Quitar"/>: el servicio no se pudo quitar; no se tocó nada más.</summary>
+    // Códigos de salida del guion (los que no están acá se toman como falla).
+    public const int Listo = 0;
+    /// <summary>No se pudo ni empezar: el servicio sigue como estaba.</summary>
     public const int NoSeQuito = 1;
-    /// <summary>El servicio ya no existe, pero algo del resto no se pudo borrar (queda aviso en el registro).</summary>
+    /// <summary>El servicio se quitó, pero algo del resto quedó (se puede reintentar).</summary>
     public const int QuedaAlgo = 2;
+    /// <summary>Se detuvo el servicio, no se pudo quitar y se volvió a iniciar.</summary>
+    public const int ReiniciadoSinQuitar = 3;
+    /// <summary>Se detuvo el servicio, no se pudo quitar y tampoco volver a iniciarlo: queda detenido.</summary>
+    public const int DetenidoSinQuitar = 4;
     /// <summary>La persona no aceptó el permiso de administrador (o Windows no pudo pedirlo).</summary>
     public const int SinPermiso = -1;
+
+    private const int PermisoDelServicio = 0x1301BF; // Modify | Synchronize: lo que ponía la 1.1.0
+
+    private static string ClaveDelServicio => $@"SYSTEM\CurrentControlSet\Services\{AppPaths.NombreServicioAnterior}";
 
     /// <summary>True si queda algo de una instalación anterior (el servicio, su clave o su copia protegida).</summary>
     public static bool Hay()
     {
         try
         {
-            using var servicio = Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{AppPaths.NombreServicioAnterior}");
+            using var servicio = Registry.LocalMachine.OpenSubKey(ClaveDelServicio);
             using var clave = Registry.LocalMachine.OpenSubKey(AppPaths.ClaveRegistroAnterior);
             return servicio is not null || clave is not null ||
                    Directory.Exists(Path.Combine(AppPaths.CarpetaProgramasAnterior, "servicio"));
@@ -37,58 +49,131 @@ public static class ServicioAnterior
     }
 
     /// <summary>
-    /// Guion de PowerShell. Sale con 0 (todo quitado), 1 (el servicio no se pudo detener o quitar: no se tocó
-    /// nada más y el viejo sigue como estaba) o 2 (servicio quitado, pero algo del resto quedó).
+    /// True si el servicio anterior todavía puede moverse: existe y no está marcado para borrarse. Si no se puede
+    /// saber, se supone que sí (es lo prudente: no se inicia la tarea).
     /// </summary>
-    public static string Guion(string servicio, string raizRegistro, string clave, string carpetaProgramas,
-        string carpetaDatos, bool borrarDatos) => $$"""
+    public static bool HayServicioActivo()
+    {
+        try
+        {
+            using var servicio = Registry.LocalMachine.OpenSubKey(ClaveDelServicio);
+            return servicio is not null && Convert.ToInt32(servicio.GetValue("DeleteFlag") ?? 0) != 1;
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
+    /// <summary>Lo que sigue sin quitar, para el registro (lo lee la app: el guion elevado no puede avisar los detalles).</summary>
+    public static List<string> Restos()
+    {
+        var restos = new List<string>();
+        try
+        {
+            if (HayServicioActivo()) restos.Add("el servicio sigue instalado");
+            if (Directory.Exists(Path.Combine(AppPaths.CarpetaProgramasAnterior, "servicio")))
+                restos.Add("la copia en " + Path.Combine(AppPaths.CarpetaProgramasAnterior, "servicio"));
+            using var clave = Registry.LocalMachine.OpenSubKey(AppPaths.ClaveRegistroAnterior);
+            if (clave is null) return restos;
+            restos.Add("la clave HKLM\\" + AppPaths.ClaveRegistroAnterior);
+            if (clave.GetValue("CarpetasConPermiso") is string[] carpetas && clave.GetValue("CuentaConPermiso") is string sid)
+                foreach (var carpeta in carpetas.Where(Directory.Exists))
+                    if (TienePermisoDelServicio(carpeta, new SecurityIdentifier(sid))) restos.Add("el permiso del servicio en " + carpeta);
+        }
+        catch (Exception ex)
+        {
+            restos.Add("no se pudo revisar el resto: " + ex.Message);
+        }
+        return restos;
+    }
+
+    private static bool TienePermisoDelServicio(string carpeta, SecurityIdentifier sid) =>
+        new DirectoryInfo(carpeta).GetAccessControl(AccessControlSections.Access)
+            .GetAccessRules(true, false, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>()
+            .Any(r => EsLaRegla(r, sid));
+
+    private static bool EsLaRegla(FileSystemAccessRule r, SecurityIdentifier sid) =>
+        r.IdentityReference.Equals(sid) && r.AccessControlType == AccessControlType.Allow &&
+        (int)r.FileSystemRights == PermisoDelServicio &&
+        r.InheritanceFlags == (InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit) &&
+        r.PropagationFlags == PropagationFlags.None;
+
+    /// <summary>
+    /// Guion de PowerShell. Sale con <see cref="Listo"/>, <see cref="NoSeQuito"/>, <see cref="QuedaAlgo"/>,
+    /// <see cref="ReiniciadoSinQuitar"/> o <see cref="DetenidoSinQuitar"/>. Solo quita la regla exacta que ponía la
+    /// 1.1.0 (Modificar con herencia), no toca carpetas que sean enlaces o estén dentro de uno, y no borra la clave
+    /// de HKLM si algún permiso no se pudo quitar (para poder reintentar).
+    /// </summary>
+    public static string Guion(string servicio, string raizRegistro, string clave, string carpetaProgramas) => $$"""
+        $env:PSModulePath = "$PSHOME\Modules"
         $ErrorActionPreference = 'Stop'
+        $sys = Join-Path $env:SystemRoot 'System32'
         $fallos = 0
+        $fallosDePermisos = 0
         function Intentar([scriptblock]$bloque, [string]$que) {
           try { & $bloque } catch { $script:fallos++; Write-Output ("No se pudo " + $que + ": " + $_.Exception.Message) }
         }
+        function EsEnlace([string]$ruta) {
+          (Get-Item -LiteralPath $ruta -Force).Attributes -band [IO.FileAttributes]::ReparsePoint
+        }
+        function ConEnlaceArriba([string]$ruta) {
+          for ($r = $ruta; $r; $r = Split-Path -Parent $r) { if ((Test-Path -LiteralPath $r) -and (EsEnlace $r)) { return $true } }
+          return $false
+        }
         function QuitarCarpeta([string]$ruta) {
           if (-not (Test-Path -LiteralPath $ruta)) { return }
-          if ((Get-Item -LiteralPath $ruta -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { [IO.Directory]::Delete($ruta) }
-          else { & cmd.exe /c rd /s /q ('"' + $ruta + '"') | Out-Null }
+          if (EsEnlace $ruta) { [IO.Directory]::Delete($ruta) }
+          else { & "$sys\cmd.exe" /d /c rd /s /q ('"' + $ruta + '"') | Out-Null }
           if (Test-Path -LiteralPath $ruta) { throw 'la carpeta sigue ahí' }
         }
+        $intentoDetener = $false
         try {
           $s = Get-Service -Name '{{servicio}}' -ErrorAction SilentlyContinue
           if ($s) {
-            if ($s.Status -ne 'Stopped') { Stop-Service -Name '{{servicio}}' -Force; $s.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30)) }
-            & sc.exe delete '{{servicio}}' | Out-Null
+            if ($s.Status -ne 'Stopped') {
+              $intentoDetener = $true
+              Stop-Service -Name '{{servicio}}' -Force
+              $s.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
+            }
+            & "$sys\sc.exe" delete '{{servicio}}' | Out-Null
             if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 1072) { throw ('sc.exe delete devolvió ' + $LASTEXITCODE) }
           }
-        } catch { Write-Output ('No se pudo quitar el servicio: ' + $_.Exception.Message); exit 1 }
+        } catch {
+          Write-Output ('No se pudo quitar el servicio: ' + $_.Exception.Message)
+          if (-not $intentoDetener) { exit 1 }
+          try { Start-Service -Name '{{servicio}}'; exit 3 } catch { exit 4 }
+        }
         $k = '{{raizRegistro}}\{{clave}}'
         $p = Get-ItemProperty -Path $k -ErrorAction SilentlyContinue
         if ($p -and $p.CarpetasConPermiso -and ($p.CuentaConPermiso -match '^S-1-5-(80|21)-[0-9-]+$')) {
+          $sid = New-Object Security.Principal.SecurityIdentifier $p.CuentaConPermiso
           foreach ($c in $p.CarpetasConPermiso) {
-            Intentar {
-              if ((Test-Path -LiteralPath $c -PathType Container) -and -not ((Get-Item -LiteralPath $c -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-                # Por SID y con la API de .NET: al quitar el servicio, Windows ya no sabe a qué nombre corresponde y icacls no puede.
-                $d = Get-Item -LiteralPath $c -Force
-                $acl = $d.GetAccessControl([Security.AccessControl.AccessControlSections]::Access)
-                $regla = New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier $p.CuentaConPermiso), 'FullControl', 'Allow')
-                $acl.RemoveAccessRuleAll($regla)
-                $d.SetAccessControl($acl)
-              }
-            } ('quitar el permiso del servicio en ' + $c)
+            try {
+              if (-not (Test-Path -LiteralPath $c -PathType Container)) { continue }
+              if (ConEnlaceArriba $c) { throw 'es un enlace o está dentro de uno' }
+              $d = Get-Item -LiteralPath $c -Force
+              $acl = $d.GetAccessControl([Security.AccessControl.AccessControlSections]::Access)
+              # Solo la regla exacta que ponía la 1.1.0 (Modify + Synchronize, con herencia): por SID, porque sin el servicio Windows ya no resuelve el nombre.
+              $reglas = @($acl.GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier]) | Where-Object {
+                $_.IdentityReference -eq $sid -and $_.AccessControlType -eq 'Allow' -and [int]$_.FileSystemRights -eq 0x1301BF -and
+                $_.InheritanceFlags -eq 'ContainerInherit, ObjectInherit' -and $_.PropagationFlags -eq 'None' })
+              if ($reglas.Count -eq 0) { continue }
+              foreach ($r in $reglas) { [void]$acl.RemoveAccessRule($r) }
+              $d.SetAccessControl($acl)
+            } catch { $fallos++; $fallosDePermisos++; Write-Output ('No se pudo quitar el permiso en ' + $c + ': ' + $_.Exception.Message) }
           }
         }
         Intentar { QuitarCarpeta '{{carpetaProgramas}}\servicio' } 'borrar la copia del servicio'
         Intentar { if ((Test-Path -LiteralPath '{{carpetaProgramas}}') -and -not (Get-ChildItem -LiteralPath '{{carpetaProgramas}}' -Force)) { [IO.Directory]::Delete('{{carpetaProgramas}}') } } 'borrar la carpeta de Archivos de programa'
-        Intentar { if (Test-Path -Path $k) { Remove-Item -Path $k -Recurse -Force } } 'borrar la clave del registro'
-        {{(borrarDatos ? "Intentar { QuitarCarpeta '" + carpetaDatos + "' } 'borrar la carpeta de datos anterior'" : "")}}
+        if ($fallosDePermisos -eq 0) { Intentar { if (Test-Path -Path $k) { Remove-Item -Path $k -Recurse -Force } } 'borrar la clave del registro' }
         if ($fallos -gt 0) { exit 2 } else { exit 0 }
         """;
 
     /// <summary>Corre el guion con permisos de administrador (Windows pregunta). Devuelve su código de salida.</summary>
-    public static int Quitar(bool borrarDatos)
+    public static int Quitar()
     {
-        var guion = Guion(AppPaths.NombreServicioAnterior, "HKLM:", AppPaths.ClaveRegistroAnterior,
-            AppPaths.CarpetaProgramasAnterior, AppPaths.CarpetaDatosAnterior, borrarDatos);
+        var guion = Guion(AppPaths.NombreServicioAnterior, "HKLM:", AppPaths.ClaveRegistroAnterior, AppPaths.CarpetaProgramasAnterior);
         var comando = Convert.ToBase64String(Encoding.Unicode.GetBytes(guion));
         var inicio = new ProcessStartInfo(
             Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"),

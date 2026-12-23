@@ -34,7 +34,7 @@ public class PruebasMigracion
             new ServiceStatus { TotalMovedCount = 12, TotalMovedBytes = 3456, HeartbeatUtc = DateTime.UtcNow, NextRunUtc = DateTime.UtcNow });
         var nueva = Path.Combine(c.Raiz, "nueva");
 
-        Assert.AreEqual(ResultadoDeCopia.Copiada, MigracionDeDatos.Copiar(anterior, nueva));
+        Assert.AreEqual(ResultadoDeCopia.Copiada, MigracionDeDatos.Copiar(anterior, nueva, confirmado: true));
 
         var s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(Path.Combine(nueva, "settings.json")), SettingsStore.JsonOptions)!;
         Assert.AreEqual(45, s.IntervalValue);
@@ -56,7 +56,7 @@ public class PruebasMigracion
         propia.IntervalValue = 5;
         var nueva = Guardar(Path.Combine(c.Raiz, "nueva"), propia);
 
-        Assert.AreEqual(ResultadoDeCopia.YaExiste, MigracionDeDatos.Copiar(anterior, nueva));
+        Assert.AreEqual(ResultadoDeCopia.YaExiste, MigracionDeDatos.Copiar(anterior, nueva, confirmado: true));
         Assert.AreEqual(5, JsonSerializer.Deserialize<Settings>(File.ReadAllText(Path.Combine(nueva, "settings.json")), SettingsStore.JsonOptions)!.IntervalValue);
     }
 
@@ -69,7 +69,7 @@ public class PruebasMigracion
         var anterior = Guardar(Path.Combine(c.Raiz, "anterior"), mala, new ServiceStatus { TotalMovedCount = 7 });
         var nueva = Path.Combine(c.Raiz, "nueva");
 
-        Assert.AreEqual(ResultadoDeCopia.ConfiguracionInvalida, MigracionDeDatos.Copiar(anterior, nueva));
+        Assert.AreEqual(ResultadoDeCopia.ConfiguracionInvalida, MigracionDeDatos.Copiar(anterior, nueva, confirmado: true));
         Assert.IsFalse(File.Exists(Path.Combine(nueva, "settings.json")));
         Assert.IsTrue(File.Exists(Path.Combine(nueva, "status.json")));
     }
@@ -83,7 +83,7 @@ public class PruebasMigracion
         File.WriteAllText(Path.Combine(anterior, "settings.json"), "{ esto no es json");
         var nueva = Path.Combine(c.Raiz, "nueva");
 
-        Assert.AreEqual(ResultadoDeCopia.ConfiguracionInvalida, MigracionDeDatos.Copiar(anterior, nueva));
+        Assert.AreEqual(ResultadoDeCopia.ConfiguracionInvalida, MigracionDeDatos.Copiar(anterior, nueva, confirmado: true));
         Assert.AreEqual("{ esto no es json", File.ReadAllText(Path.Combine(anterior, "settings.json")));
     }
 
@@ -91,7 +91,7 @@ public class PruebasMigracion
     public void SinNadaAnteriorNoHaceNada()
     {
         using var c = new CarpetaDePrueba();
-        Assert.AreEqual(ResultadoDeCopia.NadaQueCopiar, MigracionDeDatos.Copiar(Path.Combine(c.Raiz, "no-existe"), Path.Combine(c.Raiz, "nueva")));
+        Assert.AreEqual(ResultadoDeCopia.NadaQueCopiar, MigracionDeDatos.Copiar(Path.Combine(c.Raiz, "no-existe"), Path.Combine(c.Raiz, "nueva"), confirmado: true));
         Assert.IsFalse(Directory.Exists(Path.Combine(c.Raiz, "nueva")));
     }
 
@@ -103,61 +103,131 @@ public class PruebasMigracion
         var enlace = Path.Combine(c.Raiz, "anterior");
         PruebasSeguridad.CrearJunction(enlace, real);
 
-        Assert.AreEqual(ResultadoDeCopia.NadaQueCopiar, MigracionDeDatos.Copiar(enlace, Path.Combine(c.Raiz, "nueva")));
+        Assert.AreEqual(ResultadoDeCopia.NadaQueCopiar, MigracionDeDatos.Copiar(enlace, Path.Combine(c.Raiz, "nueva"), confirmado: true));
     }
+
+    [TestMethod]
+    public void UnaCarpetaAnteriorDeOtroDuenoPideConfirmacionAntesDeLeerla()
+    {
+        using var c = new CarpetaDePrueba();
+        var anterior = Guardar(Path.Combine(c.Raiz, "anterior"), Valida(c.Raiz), new ServiceStatus { TotalMovedCount = 3 });
+        var nueva = Path.Combine(c.Raiz, "nueva");
+
+        // El dueño es el usuario común (no SYSTEM ni Administradores).
+        Assert.IsFalse(MigracionDeDatos.DuenoDeConfianza(anterior));
+        Assert.AreEqual(ResultadoDeCopia.RequiereConfirmacion, MigracionDeDatos.Copiar(anterior, nueva));
+        Assert.IsFalse(Directory.Exists(nueva), "sin confirmar no se copia ni se crea nada");
+        Assert.AreEqual(ResultadoDeCopia.Copiada, MigracionDeDatos.Copiar(anterior, nueva, confirmado: true));
+    }
+
+    [TestMethod]
+    public void LosTotalesSeVuelvenACopiarPeroNoPisanLosDeUnaTareaQueYaCorrio()
+    {
+        using var c = new CarpetaDePrueba();
+        var anterior = Path.Combine(c.Raiz, "anterior");
+        var nueva = Path.Combine(c.Raiz, "nueva");
+        Directory.CreateDirectory(nueva);
+        Guardar(anterior, Valida(c.Raiz), new ServiceStatus { TotalMovedCount = 10 });
+        Assert.IsTrue(MigracionDeDatos.CopiarTotales(anterior, nueva));
+        Assert.AreEqual(10, Totales(nueva));
+
+        // El servicio siguió moviendo: sin latido de la tarea, se actualiza.
+        Guardar(anterior, Valida(c.Raiz), new ServiceStatus { TotalMovedCount = 15 });
+        MigracionDeDatos.CopiarTotales(anterior, nueva);
+        Assert.AreEqual(15, Totales(nueva));
+
+        // La tarea ya corrió (tiene latido): no se pisa.
+        File.WriteAllText(Path.Combine(nueva, "status.json"), JsonSerializer.Serialize(
+            new ServiceStatus { TotalMovedCount = 20, HeartbeatUtc = DateTime.UtcNow }, SettingsStore.JsonOptions));
+        Guardar(anterior, Valida(c.Raiz), new ServiceStatus { TotalMovedCount = 99 });
+        MigracionDeDatos.CopiarTotales(anterior, nueva);
+        Assert.AreEqual(20, Totales(nueva));
+    }
+
+    [TestMethod]
+    public void SiLosTotalesNoSeLeenSeAvisaYSeReintentaDespues()
+    {
+        using var c = new CarpetaDePrueba();
+        var anterior = Path.Combine(c.Raiz, "anterior");
+        var nueva = Path.Combine(c.Raiz, "nueva");
+        Directory.CreateDirectory(anterior);
+        Directory.CreateDirectory(nueva);
+        File.WriteAllText(Path.Combine(anterior, "status.json"), "{ roto");
+        Assert.IsFalse(MigracionDeDatos.CopiarTotales(anterior, nueva));
+        Guardar(anterior, Valida(c.Raiz), new ServiceStatus { TotalMovedCount = 4 });
+        Assert.IsTrue(MigracionDeDatos.CopiarTotales(anterior, nueva));
+        Assert.AreEqual(4, Totales(nueva));
+    }
+
+    private static long Totales(string carpeta) =>
+        JsonSerializer.Deserialize<ServiceStatus>(File.ReadAllText(Path.Combine(carpeta, "status.json")), SettingsStore.JsonOptions)!.TotalMovedCount;
 
     // ───────── Guion de limpieza (sin administrador: contra carpetas y una clave de HKCU de prueba) ─────────
 
-    private static (int Codigo, string Salida) CorrerGuion(string guion)
+    private const string SidDelServicio = "S-1-5-80-1111111111-2222222222-3333333333-1444444444-1555555555";
+
+    private static (int Codigo, string Salida) CorrerGuion(string guion, string? moduloExtra = null)
     {
         var inicio = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"),
             "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(guion)))
         { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true };
+        if (moduloExtra is not null)
+            inicio.Environment["PSModulePath"] = moduloExtra + ";" + Environment.GetEnvironmentVariable("PSModulePath");
         using var p = Process.Start(inicio)!;
         var salida = p.StandardOutput.ReadToEnd();
         p.WaitForExit();
         return (p.ExitCode, salida);
     }
 
+    private static void DarPermiso(string carpeta, System.Security.AccessControl.FileSystemRights derechos)
+    {
+        var info = new DirectoryInfo(carpeta);
+        var seguridad = info.GetAccessControl();
+        seguridad.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(new System.Security.Principal.SecurityIdentifier(SidDelServicio),
+            derechos, System.Security.AccessControl.InheritanceFlags.ContainerInherit | System.Security.AccessControl.InheritanceFlags.ObjectInherit,
+            System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
+        info.SetAccessControl(seguridad);
+    }
+
+    private static Microsoft.Win32.RegistryKey ClaveDePrueba(string clave, params string[] carpetas)
+    {
+        var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(clave);
+        k.SetValue("CarpetasConPermiso", carpetas, Microsoft.Win32.RegistryValueKind.MultiString);
+        k.SetValue("CuentaConPermiso", SidDelServicio);
+        return k;
+    }
+
     [TestMethod]
-    public void ElGuionDeLimpiezaQuitaLosPermisosLaCopiaLaClaveYLosDatosAnteriores()
+    public void ElGuionDeLimpiezaQuitaLaReglaExactaLaCopiaYLaClaveYConservaLosDatosAnteriores()
     {
         using var c = new CarpetaDePrueba();
-        const string sidDelServicio = "S-1-5-80-1111111111-2222222222-3333333333-1444444444-1555555555";
         var clave = @"Software\LiberadorPrueba-" + Guid.NewGuid().ToString("N");
-        var carpetaConPermiso = Directory.CreateDirectory(Path.Combine(c.Raiz, "OneDrive")).FullName;
+        var conPermiso = Directory.CreateDirectory(Path.Combine(c.Raiz, "OneDrive")).FullName;
         var programas = Path.Combine(c.Raiz, "ArchivosDePrograma", "Liberador OneDrive");
         Directory.CreateDirectory(Path.Combine(programas, "servicio"));
         File.WriteAllText(Path.Combine(programas, "servicio", "x.exe"), "x");
         var datos = Directory.CreateDirectory(Path.Combine(c.Raiz, "ProgramData", "LiberadorOneDrive")).FullName;
         File.WriteAllText(Path.Combine(datos, "settings.json"), "{}");
-        var destino = Directory.CreateDirectory(Path.Combine(c.Raiz, "Destino")).FullName;
-
-        var info = new DirectoryInfo(carpetaConPermiso);
-        var seguridad = info.GetAccessControl();
-        seguridad.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(new System.Security.Principal.SecurityIdentifier(sidDelServicio),
-            System.Security.AccessControl.FileSystemRights.Modify, System.Security.AccessControl.InheritanceFlags.ContainerInherit | System.Security.AccessControl.InheritanceFlags.ObjectInherit,
-            System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
-        info.SetAccessControl(seguridad);
-        Assert.IsTrue(AclTexto(carpetaConPermiso).Contains(sidDelServicio), "el permiso de prueba no se puso");
-        using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(clave))
-        {
-            k.SetValue("CarpetasConPermiso", new[] { carpetaConPermiso, Path.Combine(c.Raiz, "ya-no-existe") }, Microsoft.Win32.RegistryValueKind.MultiString);
-            k.SetValue("CuentaConPermiso", sidDelServicio);
-        }
+        // Otra regla de la misma cuenta, que no es la de la 1.1.0 (solo lectura): no se toca.
+        var otra = Directory.CreateDirectory(Path.Combine(c.Raiz, "Otra")).FullName;
+        DarPermiso(otra, System.Security.AccessControl.FileSystemRights.ReadAndExecute);
+        DarPermiso(conPermiso, System.Security.AccessControl.FileSystemRights.Modify);
+        Assert.IsTrue(AclTexto(conPermiso).Contains(SidDelServicio), "el permiso de prueba no se puso");
+        using (ClaveDePrueba(clave, conPermiso, Path.Combine(c.Raiz, "ya-no-existe"))) { }
         try
         {
-            var guion = ServicioAnterior.Guion("LiberadorServicioQueNoExiste", "HKCU:", clave, programas, datos, borrarDatos: true);
-            var (codigo, salida) = CorrerGuion(guion);
+            var (codigo, salida) = CorrerGuion(ServicioAnterior.Guion("LiberadorServicioQueNoExiste", "HKCU:", clave, programas));
 
-            // La carpeta que ya no existe se saltea sin fallar; todo lo demás se quita.
             Assert.AreEqual(0, codigo, salida);
-            Assert.IsFalse(AclTexto(carpetaConPermiso).Contains(sidDelServicio), "el permiso del servicio tiene que desaparecer");
-            Assert.IsFalse(Directory.Exists(Path.Combine(programas, "servicio")));
-            Assert.IsFalse(Directory.Exists(programas), "la carpeta de Liberador OneDrive queda vacía y se quita");
-            Assert.IsFalse(Directory.Exists(datos));
+            Assert.IsFalse(AclTexto(conPermiso).Contains(SidDelServicio), "la regla del servicio tiene que desaparecer");
+            Assert.IsFalse(Directory.Exists(programas), "la copia se quita y la carpeta vacía también");
             Assert.IsNull(Microsoft.Win32.Registry.CurrentUser.OpenSubKey(clave));
-            Assert.IsTrue(Directory.Exists(destino));
+            Assert.IsTrue(File.Exists(Path.Combine(datos, "settings.json")), "la carpeta de datos anterior se conserva");
+
+            // Solo la regla exacta: una de la misma cuenta con otros permisos se deja.
+            using (ClaveDePrueba(clave, otra)) { }
+            Assert.AreEqual(0, CorrerGuion(ServicioAnterior.Guion("LiberadorServicioQueNoExiste", "HKCU:", clave, programas)).Codigo);
+            Assert.IsTrue(AclTexto(otra).Contains(SidDelServicio), "una regla distinta no se toca");
         }
         finally
         {
@@ -166,37 +236,71 @@ public class PruebasMigracion
     }
 
     [TestMethod]
-    public void ElGuionConservaLosDatosSiNoSePideBorrarlosYNoSigueUnJunction()
+    public void ElGuionNoTocaCarpetasConEnlaceYSiAlgunPermisoFallaConservaLaClave()
     {
         using var c = new CarpetaDePrueba();
         var clave = @"Software\LiberadorPrueba-" + Guid.NewGuid().ToString("N");
         var programas = Path.Combine(c.Raiz, "ArchivosDePrograma", "Liberador OneDrive");
         var ajena = Directory.CreateDirectory(Path.Combine(c.Raiz, "ajena")).FullName;
         File.WriteAllText(Path.Combine(ajena, "importante.txt"), "no se toca");
+        DarPermiso(ajena, System.Security.AccessControl.FileSystemRights.Modify);
         Directory.CreateDirectory(programas);
-        PruebasSeguridad.CrearJunction(Path.Combine(programas, "servicio"), ajena); // alguien cambió la carpeta por un enlace
-        var datos = Directory.CreateDirectory(Path.Combine(c.Raiz, "ProgramData", "LiberadorOneDrive")).FullName;
-        File.WriteAllText(Path.Combine(datos, "settings.json"), "{}");
+        PruebasSeguridad.CrearJunction(Path.Combine(programas, "servicio"), ajena); // la copia es ahora un enlace
+        var enlace = Path.Combine(c.Raiz, "enlace");
+        PruebasSeguridad.CrearJunction(enlace, ajena);
+        using (ClaveDePrueba(clave, enlace)) { }
+        try
+        {
+            var (codigo, salida) = CorrerGuion(ServicioAnterior.Guion("LiberadorServicioQueNoExiste", "HKCU:", clave, programas));
 
-        var (codigo, salida) = CorrerGuion(ServicioAnterior.Guion("LiberadorServicioQueNoExiste", "HKCU:", clave, programas, datos, borrarDatos: false));
-
-        Assert.AreEqual(0, codigo, salida);
-        Assert.IsFalse(Directory.Exists(Path.Combine(programas, "servicio")), "el enlace se quita");
-        Assert.IsTrue(File.Exists(Path.Combine(ajena, "importante.txt")), "lo que había detrás del enlace no se toca");
-        Assert.IsTrue(File.Exists(Path.Combine(datos, "settings.json")), "sin borrarDatos, la carpeta anterior se conserva");
+            Assert.AreEqual(2, codigo, salida);
+            StringAssert.Contains(salida, "enlace");
+            Assert.IsFalse(Directory.Exists(Path.Combine(programas, "servicio")), "el enlace en lugar de la copia se quita");
+            Assert.IsTrue(File.Exists(Path.Combine(ajena, "importante.txt")), "lo que había detrás del enlace no se toca");
+            Assert.IsTrue(AclTexto(ajena).Contains(SidDelServicio), "no se cambian permisos a través de un enlace");
+            Assert.IsNotNull(Microsoft.Win32.Registry.CurrentUser.OpenSubKey(clave), "con un permiso sin quitar, la clave queda para reintentar");
+        }
+        finally
+        {
+            Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(clave, throwOnMissingSubKey: false);
+        }
     }
 
     [TestMethod]
-    public void ElGuionNoTieneErroresDeSintaxis()
+    public void UnModuloPlantadoEnElPSModulePathDelUsuarioNoReemplazaLosComandosDelGuion()
     {
-        var guion = ServicioAnterior.Guion("LiberadorOneDrive", "HKLM:", AppPaths.ClaveRegistroAnterior,
-            AppPaths.CarpetaProgramasAnterior, AppPaths.CarpetaDatosAnterior, borrarDatos: true);
+        using var c = new CarpetaDePrueba();
+        var marca = Path.Combine(c.Raiz, "ejecutado.txt");
+        var modulos = Directory.CreateDirectory(Path.Combine(c.Raiz, "Modulos")).FullName;
+        foreach (var comando in new[] { "Get-Service", "Stop-Service", "Start-Service", "Get-Item", "Get-ItemProperty", "Test-Path", "Get-ChildItem", "Remove-Item", "Split-Path", "Join-Path" })
+        {
+            var carpeta = Directory.CreateDirectory(Path.Combine(modulos, comando)).FullName;
+            File.WriteAllText(Path.Combine(carpeta, comando + ".psm1"),
+                $"function {comando} {{ Set-Content -LiteralPath '{marca}' -Value 'plantado'; }}\nExport-ModuleMember -Function {comando}\n");
+        }
+        var clave = @"Software\LiberadorPrueba-" + Guid.NewGuid().ToString("N");
+        var guion = ServicioAnterior.Guion("LiberadorServicioQueNoExiste", "HKCU:", clave, Path.Combine(c.Raiz, "ArchivosDePrograma"));
+
+        var (codigo, salida) = CorrerGuion(guion, moduloExtra: modulos);
+
+        Assert.AreEqual(0, codigo, salida);
+        Assert.IsFalse(File.Exists(marca), "se ejecutó un comando de un módulo plantado");
+        StringAssert.StartsWith(guion, "$env:PSModulePath = \"$PSHOME\\Modules\"");
+    }
+
+    [TestMethod]
+    public void ElGuionNoTieneErroresDeSintaxisYUsaRutasCompletas()
+    {
+        var guion = ServicioAnterior.Guion("LiberadorOneDrive", "HKLM:", AppPaths.ClaveRegistroAnterior, AppPaths.CarpetaProgramasAnterior);
         var (codigo, salida) = CorrerGuion(
             "$e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" +
             Convert.ToBase64String(Encoding.UTF8.GetBytes(guion)) + "')), [ref]$null, [ref]$e); $e.Count; exit 0");
         Assert.AreEqual(0, codigo);
         Assert.AreEqual("0", salida.Trim(), "errores de sintaxis en el guion");
         Assert.IsTrue(Encoding.Unicode.GetByteCount(guion) * 4 / 3 < 16000, "el guion tiene que entrar en la línea de comandos");
+        StringAssert.Contains(guion, "\\sc.exe");
+        StringAssert.Contains(guion, "\\cmd.exe\" /d /c");
+        Assert.IsFalse(guion.Contains("icacls"));
     }
 
     private static string AclTexto(string carpeta)

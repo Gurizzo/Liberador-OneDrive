@@ -20,6 +20,7 @@ public partial class MainWindow : Window
     private bool _dirty;
     private bool _busy;
     private bool _hayAnterior;
+    private bool _carpetaAnteriorConfirmada;
     private EstadoDeLaTarea _estado = EstadoDeLaTarea.Desconocido;
     private string _lastLogText = "";
 
@@ -30,7 +31,7 @@ public partial class MainWindow : Window
 
         // Instalación de la 1.0.0/1.1.0: se copia (sin borrar nada) la configuración y los totales a la carpeta del
         // usuario, para que la ventana muestre lo que ya tenías.
-        var avisoDeCopia = CopiarConfiguracionAnterior();
+        var avisoDeCopia = CopiarConfiguracionAnterior(confirmado: false);
         LoadIntoUi(SettingsStore.Load());
         _loading = false;
         SetDirty(false);
@@ -51,18 +52,42 @@ public partial class MainWindow : Window
         RefreshStatus();
         IniciarSiEstabaDetenida();
         _ = ScanAsync(silent: true);
-        Loaded += async (_, _) => await BuscarVersionNuevaAsync();
+        Loaded += async (_, _) =>
+        {
+            ConfirmarCarpetaAnterior();
+            await BuscarVersionNuevaAsync();
+        };
+    }
+
+    /// <summary>
+    /// Si la carpeta de la instalación anterior no es de SYSTEM ni de Administradores (la 1.0.0 dejaba que la creara
+    /// cualquiera), se muestran las rutas y se pide confirmación antes de leerla.
+    /// </summary>
+    private void ConfirmarCarpetaAnterior()
+    {
+        if (DemoMode.Enabled || _carpetaAnteriorConfirmada) return;
+        if (MigracionDeDatos.Copiar(AppPaths.CarpetaDatosAnterior, AppPaths.DataDir) != ResultadoDeCopia.RequiereConfirmacion) return;
+        if (MessageBox.Show(this,
+                $"La carpeta de la instalación anterior no pertenece al sistema ni a los administradores:\n\n{AppPaths.CarpetaDatosAnterior}\n\n" +
+                $"¿Copiar su configuración y sus totales a {AppPaths.DataDir}? Solo se copia la configuración si es válida. " +
+                "Si no la reconocés, elegí No.", "Carpeta anterior", MessageBoxButton.YesNo, MessageBoxImage.Warning,
+                MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        _carpetaAnteriorConfirmada = true;
+        ShowFooter(CopiarConfiguracionAnterior(confirmado: true) ?? "Se copió lo de la instalación anterior.", warn: true);
+        LoadIntoUi(SettingsStore.Load());
+        SetDirty(false);
     }
 
     /// <summary>Copia la configuración anterior si hace falta. Devuelve un aviso si hay algo que decirle a la persona.</summary>
-    private static string? CopiarConfiguracionAnterior()
+    private static string? CopiarConfiguracionAnterior(bool confirmado)
     {
         if (DemoMode.Enabled) return null;
         try
         {
-            return MigracionDeDatos.Copiar(AppPaths.CarpetaDatosAnterior, AppPaths.DataDir) switch
+            return MigracionDeDatos.Copiar(AppPaths.CarpetaDatosAnterior, AppPaths.DataDir, confirmado) switch
             {
                 ResultadoDeCopia.Copiada => "Se copió la configuración de la versión anterior. Revisá que las carpetas sean las tuyas.",
+                ResultadoDeCopia.RequiereConfirmacion => "La carpeta de la instalación anterior no es de confianza: falta tu confirmación para copiarla.",
                 ResultadoDeCopia.ConfiguracionInvalida => "La configuración de la versión anterior no es válida y no se copió: elegí las carpetas y guardá.",
                 _ => null,
             };
@@ -77,7 +102,8 @@ public partial class MainWindow : Window
     /// <summary>Si la tarea es de esta copia y no está corriendo (por ejemplo, después de actualizar), la inicia.</summary>
     private void IniciarSiEstabaDetenida()
     {
-        if (_estado != EstadoDeLaTarea.Detenida || DemoMode.Enabled) return;
+        // Con el servicio anterior activo no se inicia: moverían los dos a la vez.
+        if (_estado != EstadoDeLaTarea.Detenida || DemoMode.Enabled || ServicioAnterior.HayServicioActivo()) return;
         _ = Task.Run(() =>
         {
             try { GestorDeLaTarea.Iniciar(); }
@@ -292,7 +318,12 @@ public partial class MainWindow : Window
                 ShowError("Primero instalá la tarea en esta copia de la app: es la que mueve los archivos.");
                 return;
             }
-            // Los archivos los mueve siempre la tarea (así nunca se mueve lo mismo desde dos procesos).
+            if (ServicioAnterior.HayServicioActivo())
+            {
+                ShowError("El servicio anterior sigue activo: primero migrá a la tarea (botón «Migrar a la tarea»), para que no muevan los dos a la vez.");
+                return;
+            }
+            // Los archivos los mueve la tarea (así nunca se mueve lo mismo desde dos procesos).
             await RunBusy("Pidiendo un ciclo a la tarea…", async () =>
             {
                 if (_estado == EstadoDeLaTarea.Detenida)
@@ -373,14 +404,35 @@ public partial class MainWindow : Window
             string? aviso = null;
             if (anterior)
             {
-                // Primero se quita el servicio y recién después se instala la tarea: nunca mueven los dos a la vez.
-                var codigo = await Task.Run(() => ServicioAnterior.Quitar(borrarDatos: File.Exists(AppPaths.SettingsFile)));
-                if (codigo == ServicioAnterior.SinPermiso)
-                    throw new InvalidOperationException("No se aceptó el permiso de administrador: el servicio anterior sigue como estaba y no se instaló la tarea.");
-                if (codigo == ServicioAnterior.NoSeQuito)
-                    throw new InvalidOperationException("No se pudo detener o quitar el servicio anterior: sigue como estaba y no se instaló la tarea. " +
-                        "Podés quitarlo a mano desde «Terminal (Administrador)» con: sc.exe stop LiberadorOneDrive y sc.exe delete LiberadorOneDrive.");
-                if (codigo != 0) aviso = "El servicio anterior se quitó, pero algo de lo que dejó no se pudo borrar (carpetas en Archivos de programa o permisos en tus carpetas).";
+                // Primero se quita el servicio y recién después se instala la tarea: no tienen que mover los dos a la vez.
+                var codigo = await Task.Run(ServicioAnterior.Quitar);
+                var restos = ServicioAnterior.Restos();
+                Log.Info($"Migración: el guion terminó con código {codigo}. Queda: {(restos.Count == 0 ? "nada" : string.Join("; ", restos))}.");
+                switch (codigo)
+                {
+                    case ServicioAnterior.SinPermiso:
+                        throw new InvalidOperationException("No se aceptó el permiso de administrador: el servicio anterior sigue como estaba y no se instaló la tarea.");
+                    case ServicioAnterior.NoSeQuito:
+                        throw new InvalidOperationException("No se pudo detener ni quitar el servicio anterior: sigue como estaba y no se instaló la tarea. " +
+                            "Podés quitarlo a mano en «Terminal (Administrador)» con: sc.exe stop LiberadorOneDrive y sc.exe delete LiberadorOneDrive.");
+                    case ServicioAnterior.ReiniciadoSinQuitar:
+                        throw new InvalidOperationException("No se pudo quitar el servicio anterior; se volvió a iniciar y sigue moviendo archivos. No se instaló la tarea. Mirá la actividad.");
+                    case ServicioAnterior.DetenidoSinQuitar:
+                        throw new InvalidOperationException("No se pudo quitar el servicio anterior y quedó detenido: no se mueven archivos. No se instaló la tarea. " +
+                            "Reiniciá el servicio (sc.exe start LiberadorOneDrive) o quitalo a mano.");
+                    case ServicioAnterior.Listo or ServicioAnterior.QuedaAlgo:
+                        break;
+                    default:
+                        throw new InvalidOperationException($"El guion de migración terminó con un código inesperado ({codigo}): no se instaló la tarea.");
+                }
+                // No se confía solo en el código: el servicio tiene que haber desaparecido (o estar marcado para borrarse).
+                if (ServicioAnterior.HayServicioActivo())
+                    throw new InvalidOperationException("El servicio anterior sigue activo: no se instaló la tarea para que no muevan los dos a la vez.");
+                // Con el servicio ya detenido se vuelven a copiar los totales (sin pisar los de una tarea que ya corrió).
+                if (_carpetaAnteriorConfirmada || MigracionDeDatos.DuenoDeConfianza(AppPaths.CarpetaDatosAnterior))
+                    MigracionDeDatos.CopiarTotales(AppPaths.CarpetaDatosAnterior, AppPaths.DataDir);
+                if (codigo == ServicioAnterior.QuedaAlgo)
+                    aviso = "El servicio anterior se quitó, pero quedó algo sin borrar (se puede reintentar con «Migrar a la tarea»): " + string.Join("; ", restos) + ".";
             }
             await Task.Run(() =>
             {
@@ -462,7 +514,9 @@ public partial class MainWindow : Window
 
         // Los errores de permisos se ven acá, sin abrir el registro.
         AvisoDeErrores.Visibility = st.LastErrorCount > 0 ? Visibility.Visible : Visibility.Collapsed;
-        AvisoDeErrores.Text = st.UltimosSinPermiso > 0
+        AvisoDeErrores.Text = st.LastMessage?.StartsWith("No se pudo leer la configuración") == true
+            ? "⚠ " + st.LastMessage
+            : st.UltimosSinPermiso > 0
             ? $"⚠ El último ciclo no pudo mover {st.UltimosSinPermiso} archivo(s) por falta de permisos. Los nombres están en la actividad."
             : $"⚠ El último ciclo tuvo {st.LastErrorCount} error(es). Los detalles están en la actividad.";
 

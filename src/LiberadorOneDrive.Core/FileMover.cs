@@ -262,22 +262,32 @@ public static class FileMover
         return true;
     }
 
+    /// <summary>Comparación por unidad (alcanza para rutas «X:\...», que es lo único que se acepta).</summary>
+    internal static bool MismoVolumen(string a, string b) =>
+        string.Equals(Path.GetPathRoot(a), Path.GetPathRoot(b), StringComparison.OrdinalIgnoreCase);
+
     private static void MoveOne(FileInfo file, string target, bool overwrite)
     {
-        try
+        // Entre volúmenes, File.Move copia directo al nombre final: si el proceso se corta (la tarea puede
+        // terminarla Windows) queda un archivo incompleto con ese nombre. Por eso ahí se copia siempre por .partial.
+        if (MismoVolumen(file.FullName, target))
         {
-            // Mismo volumen: es un simple renombrado (instantáneo). OneDrive descarga
-            // primero el contenido si el archivo estaba solo en la nube.
-            File.Move(file.FullName, target, overwrite);
-            return;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            if (File.Exists(target) && !overwrite) throw; // conflicto real, no reintentar
-            Log.Warn($"Movimiento directo fallido para {file.Name} ({ex.Message}); se intenta copiar y borrar.");
+            try
+            {
+                // Mismo volumen: es un simple renombrado (instantáneo). OneDrive descarga
+                // primero el contenido si el archivo estaba solo en la nube.
+                File.Move(file.FullName, target, overwrite);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (File.Exists(target) && !overwrite) throw; // conflicto real, no reintentar
+                Log.Warn($"Movimiento directo fallido para {file.Name} ({ex.Message}); se intenta copiar y borrar.");
+            }
         }
 
-        // Alternativa: copiar (fuerza la descarga), verificar y borrar el original.
+        // Copiar (fuerza la descarga), verificar y borrar el original. Un .partial viejo de un ciclo cortado se pisa
+        // (overwrite) y los .partial se ignoran como origen, así que no molesta al ciclo siguiente.
         var partial = target + ".partial";
         try
         {

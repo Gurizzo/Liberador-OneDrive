@@ -21,32 +21,42 @@ public static class CicloDeLaTarea
         }
 
         Log.Info($"Tarea iniciada (usuario: {Environment.UserDomainName}\\{Environment.UserName}).");
-        var settings = SettingsStore.Load();
+        var (settings, errorDeLectura) = SettingsStore.Leer();
         var settingsStamp = SettingsStore.LastWriteUtc();
         var status = StatusStore.Load();
         var pedidoVisto = FechaDelPedido(); // un pedido anterior al arranque no cuenta
         var nextRun = DateTime.UtcNow + PrimeraEspera;
-        Log.Info($"Intervalo configurado: {Describe(settings)}.");
+        if (settings is null) AvisarConfiguracionIlegible(status, errorDeLectura);
+        else Log.Info($"Intervalo configurado: {Describe(settings)}.");
 
         try
         {
             while (!ct.IsCancellationRequested)
             {
                 var stamp = SettingsStore.LastWriteUtc();
-                if (stamp != settingsStamp)
+                if (stamp != settingsStamp || settings is null)
                 {
+                    var cambio = stamp != settingsStamp;
+                    var teniaConfiguracion = settings is not null;
                     settingsStamp = stamp;
-                    settings = SettingsStore.Load();
-                    var basis = status.LastRunUtc ?? DateTime.UtcNow;
-                    nextRun = basis + settings.Interval;
-                    if (nextRun < DateTime.UtcNow) nextRun = DateTime.UtcNow;
-                    Log.Info($"Configuración recargada. Intervalo: {Describe(settings)}.");
+                    (settings, errorDeLectura) = SettingsStore.Leer();
+                    if (settings is null)
+                    {
+                        if (cambio || teniaConfiguracion) AvisarConfiguracionIlegible(status, errorDeLectura);
+                    }
+                    else if (cambio || !teniaConfiguracion)
+                    {
+                        var basis = status.LastRunUtc ?? DateTime.UtcNow;
+                        nextRun = basis + settings.Interval;
+                        if (nextRun < DateTime.UtcNow) nextRun = DateTime.UtcNow;
+                        Log.Info($"Configuración recargada. Intervalo: {Describe(settings)}.");
+                    }
                 }
 
                 var pedido = FechaDelPedido();
                 var runNow = pedido != pedidoVisto && pedido != DateTime.MinValue;
                 pedidoVisto = pedido;
-                if (runNow || DateTime.UtcNow >= nextRun)
+                if (settings is not null && (runNow || DateTime.UtcNow >= nextRun))
                 {
                     if (runNow) Log.Info("Ejecución manual solicitada desde la ventana.");
                     var result = FileMover.Run(settings, ct);
@@ -85,6 +95,16 @@ public static class CicloDeLaTarea
             Log.Info("Tarea detenida.");
         }
         return 0;
+    }
+
+    /// <summary>Si la configuración existe pero no se puede leer, no se mueve nada (nunca se usan las carpetas por defecto) y se ve en la ventana.</summary>
+    private static void AvisarConfiguracionIlegible(ServiceStatus status, string? error)
+    {
+        var mensaje = "No se pudo leer la configuración; no se mueve nada hasta que se pueda: " + error;
+        Log.Error(mensaje);
+        status.LastMessage = mensaje;
+        status.LastErrorCount = 1;
+        status.UltimosSinPermiso = 0;
     }
 
     /// <summary>Fecha de run-now.flag, que la ventana reescribe en cada «Ejecutar ahora»: se ejecuta cuando cambia.</summary>

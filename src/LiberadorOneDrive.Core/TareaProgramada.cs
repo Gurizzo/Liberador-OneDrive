@@ -10,17 +10,18 @@ public enum EstadoDeLaTarea { NoInstalada, Corriendo, Detenida, OtraCopia, Desco
 /// <summary>
 /// Tarea del Programador de tareas de Windows que mueve los archivos: corre con el usuario de la sesión, con su
 /// token interactivo (sin contraseña) y con privilegios limitados. Se maneja por COM («Schedule.Service»), sin
-/// librerías extra. El nombre se puede cambiar para las pruebas.
+/// librerías extra. El nombre lleva el SID del usuario (así dos usuarios de la misma PC no chocan) y se puede cambiar para las pruebas.
 /// </summary>
 public static class TareaProgramada
 {
     public const string ArgumentoDeLaTarea = "--tarea";
     /// <summary>Solo para pruebas: «--tarea --datos &lt;carpeta&gt;» usa otra carpeta de datos en vez de la real.</summary>
     public const string ArgumentoDeDatos = "--datos";
+    /// <summary>Solo para pruebas: «--orden-tarea ... --nombre &lt;nombre&gt;» actúa sobre una tarea de otro nombre.</summary>
+    public const string ArgumentoDeNombre = "--nombre";
 
     private const int CrearOActualizar = 6;       // TASK_CREATE_OR_UPDATE
     private const int TokenInteractivo = 3;       // TASK_LOGON_INTERACTIVE_TOKEN
-    private const int EstadoDeshabilitada = 1;    // TASK_STATE_DISABLED
     private const int EstadoCorriendo = 4;        // TASK_STATE_RUNNING
     private const int ArchivoNoEncontrado = unchecked((int)0x80070002);
 
@@ -29,6 +30,13 @@ public static class TareaProgramada
     /// más altos); se inicia al iniciar sesión ese usuario; sin límite de tiempo (el valor por defecto corta a las
     /// 72 horas), con batería, se reinicia si falla y no admite dos instancias.
     /// </summary>
+    /// <summary>«LiberadorOneDrive-&lt;SID del usuario&gt;».</summary>
+    public static string NombreDeLaTarea()
+    {
+        using var yo = WindowsIdentity.GetCurrent();
+        return "LiberadorOneDrive-" + yo.User!.Value;
+    }
+
     public static string Xml(string sid, string usuario, string ejecutable, string argumentos = ArgumentoDeLaTarea) => $"""
         <?xml version="1.0" encoding="UTF-16"?>
         <Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
@@ -104,7 +112,7 @@ public static class TareaProgramada
         }
     }
 
-    public static (EstadoDeLaTarea Estado, string? Ejecutable) Estado(string ejecutableDeEstaCopia, string nombre = AppPaths.NombreTarea)
+    public static (EstadoDeLaTarea Estado, string? Ejecutable) Estado(string ejecutableDeEstaCopia, string? nombre = null)
     {
         try
         {
@@ -122,42 +130,31 @@ public static class TareaProgramada
         }
     }
 
-    /// <summary>True si la tarea está instalada pero apagada por la persona o por Windows.</summary>
-    public static bool EstaDeshabilitada(string nombre = AppPaths.NombreTarea)
-    {
-        try
-        {
-            return Buscar(nombre) is { } tarea && (int)tarea.State == EstadoDeshabilitada;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
     /// <summary>Crea la tarea (o la actualiza) para este ejecutable y este usuario. Lanza si no se puede.</summary>
-    public static void Instalar(string ejecutable, string nombre = AppPaths.NombreTarea, string argumentos = ArgumentoDeLaTarea)
+    public static void Instalar(string ejecutable, string? nombre = null, string argumentos = ArgumentoDeLaTarea)
     {
         if (MotivoParaNoInstalar() is { } motivo) throw new InvalidOperationException(motivo);
+        nombre ??= NombreDeLaTarea();
         using var yo = WindowsIdentity.GetCurrent();
         var carpeta = Servicio().GetFolder("\\");
         carpeta.RegisterTask(nombre, Xml(yo.User!.Value, yo.Name, ejecutable, argumentos), CrearOActualizar, yo.Name, null, TokenInteractivo);
     }
 
     /// <summary>Inicia la tarea ahora (si ya está corriendo, no hace nada: no admite dos instancias).</summary>
-    public static void Iniciar(string nombre = AppPaths.NombreTarea) =>
+    public static void Iniciar(string? nombre = null) =>
         (Buscar(nombre) ?? throw new InvalidOperationException("La tarea no está instalada.")).Run(null);
 
     /// <summary>Detiene lo que esté corriendo (sin quitar la tarea). Si no está instalada, no hace nada.</summary>
-    public static void Detener(string nombre = AppPaths.NombreTarea)
+    public static void Detener(string? nombre = null)
     {
         var tarea = Buscar(nombre);
         if (tarea is not null && (int)tarea.State == EstadoCorriendo) tarea.Stop(0);
     }
 
     /// <summary>Detiene y quita la tarea. Si no está instalada, no hace nada.</summary>
-    public static void Quitar(string nombre = AppPaths.NombreTarea)
+    public static void Quitar(string? nombre = null)
     {
+        nombre ??= NombreDeLaTarea();
         if (Buscar(nombre) is null) return;
         Detener(nombre);
         Servicio().GetFolder("\\").DeleteTask(nombre, 0);
@@ -170,8 +167,9 @@ public static class TareaProgramada
         return servicio;
     }
 
-    private static dynamic? Buscar(string nombre)
+    private static dynamic? Buscar(string? nombre)
     {
+        nombre ??= NombreDeLaTarea();
         try
         {
             return Servicio().GetFolder("\\").GetTask(nombre);

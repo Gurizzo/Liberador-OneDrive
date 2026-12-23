@@ -35,6 +35,25 @@ public static class SettingsStore
         return new Settings();
     }
 
+    /// <summary>
+    /// Lectura para la tarea: si no hay archivo, la configuración por defecto; si el archivo existe pero no se puede
+    /// leer (o está detrás de un enlace), devuelve el error en lugar de usar las carpetas por defecto.
+    /// </summary>
+    public static (Settings? Configuracion, string? Error) Leer()
+    {
+        try
+        {
+            if (Enlaces.TieneEnlace(AppPaths.DataDir)) return (null, $"{AppPaths.DataDir} es un enlace o está dentro de uno.");
+            if (!File.Exists(AppPaths.SettingsFile)) return (new Settings(), null);
+            var leida = JsonSerializer.Deserialize<Settings>(File.ReadAllText(AppPaths.SettingsFile, Encoding.UTF8), JsonOptions);
+            return leida is null ? (null, "el archivo está vacío") : (leida, null);
+        }
+        catch (Exception ex)
+        {
+            return (null, ex.Message);
+        }
+    }
+
     public static void Save(Settings settings)
     {
         if (Enlaces.TieneEnlace(AppPaths.DataDir))
