@@ -1,5 +1,33 @@
 # Cambios
 
+## 1.1.1 (23/12/2026)
+
+> **Si usabas la 1.0.0 o la 1.1.0, actualizá y tocá «Migrar a la tarea»** en la app. Desde la 1.1.0 casi todos los archivos nuevos fallaban con «Access to the path is denied» y la app no lo mostraba.
+
+### Qué se arregló
+
+- **Los clips y capturas de Xbox no se movían.** En la 1.1.0 los movía un servicio con la cuenta virtual `NT SERVICE\LiberadorOneDrive`. Xbox deja los clips con una lista de permisos protegida (sin herencia, solo SYSTEM, Administradores y el usuario), así que esa cuenta quedaba afuera y el permiso de la carpeta no los alcanzaba; volver a instalar no lo arreglaba. Ahora los mueve una **tarea programada de Windows que corre con tu usuario**, que es el dueño de esos archivos y puede moverlos aunque la carpeta de OneDrive niegue borrar a «Todos».
+- **Los errores de permisos ahora se ven.** La tarjeta «Tarea programada» muestra en naranja «el último ciclo no pudo mover N archivo(s) por falta de permisos» (o los errores del ciclo), sin abrir el registro. Antes fallaba nueve días seguidos sin que se notara.
+
+### Cambios
+
+- **Tarea programada en lugar del servicio.** Corre con el usuario de la sesión, con token interactivo (sin contraseña, solo con la sesión abierta) y privilegios limitados, nunca los más altos. Se inicia al iniciar sesión y al instalarla, no tiene límite de tiempo (el valor por defecto de Windows la cortaba a las 72 horas), corre también con batería, se reinicia si falla y no admite dos copias a la vez. Corre `LiberadorOneDrive.exe --tarea`, sin ventana ni consola y sin cargar WPF. Si la app se abre elevada con la cuenta de otro administrador, o no puede saber quién tiene la sesión, avisa y no la instala.
+- **La app ya no pide administrador.** Los datos (configuración, estado, registro y aviso de versión) están en `%LOCALAPPDATA%\LiberadorOneDrive`, escribibles con el usuario. Ya no hay carpeta de datos «solo para administradores» ni permisos que repartir.
+- **Migración desde la 1.0.0 y la 1.1.0** (con el instalador o con el zip portable): al abrir la 1.1.1 copia tu configuración (solo si es válida) y tus totales; después, con un solo aviso de Windows, detiene y quita el servicio, los permisos que se le dieron en tus carpetas, su clave `HKLM\SOFTWARE\LiberadorOneDrive`, su copia en Archivos de programa y la carpeta `C:\ProgramData\LiberadorOneDrive`. El servicio se quita **antes** de crear la tarea, así nunca mueven los dos a la vez; si no se acepta el permiso o no se puede quitar el servicio, no se toca nada más y no se instala la tarea. Lo quita un PowerShell elevado con un guion que viaja en la línea de comandos: no se ejecuta con permisos de administrador ningún archivo que pueda cambiar un programa sin privilegios.
+- **Ventana:** el estado, «Ejecutar ahora», «Instalar tarea» (o «Migrar a la tarea») y «Desinstalar» hablan de la tarea. «Ejecutar ahora» inicia la tarea si estaba detenida. Si la tarea apunta a otra copia de la app, ofrece «Reinstalar aquí».
+- **Instalador:** mismo `AppId` y mismos nombres de archivos del Release. Al actualizar detiene la tarea antes de copiar archivos; al desinstalar la quita. Ya no instala ni actualiza servicios.
+- **Aviso de versión nueva:** sin cambios. El instalador y el zip se siguen llamando `LiberadorOneDrive-vX.Y.Z-setup.exe` y `LiberadorOneDrive-vX.Y.Z-win-x64.zip`.
+
+### Se quitó
+
+- «Usar otra cuenta con contraseña», «Comprobar contraseña», «Reinstalar servicio», «Iniciar» y «Detener», el reparto de permisos en las carpetas, «cerrar» la carpeta de destino, la copia protegida en Archivos de programa con su huella SHA-256, el proyecto `LiberadorOneDrive.Service` y las órdenes `--servicio` y `--borrar-configuracion`. Sigue la protección de rutas (formas `X:\carpeta`, carpetas del sistema, enlaces y `subst`).
+- Dependencias: `Microsoft.Extensions.Hosting.WindowsServices` y `System.ServiceProcess.ServiceController`.
+
+### Pruebas
+
+- Un clip con la lista de permisos protegida de Xbox, dentro de una carpeta con «Todos: denegar borrar archivos», se mueve con el usuario común; también uno con permisos heredados, y un archivo sin permiso se cuenta como error de permisos sin perder el original.
+- Definición de la tarea (usuario, token interactivo, privilegio limitado, sin límite de tiempo, sin dos instancias), migración de la configuración y de los totales, y el guion de limpieza (corrido de verdad, sin administrador, contra carpetas y una clave de prueba, incluido un permiso de una cuenta que ya no existe y un enlace en lugar de la carpeta).
+
 ## 1.1.0 (14/12/2026)
 
 > **Aviso de seguridad para quien usa la v1.0.0:** en esa versión cualquier usuario de la PC podía cambiar la configuración que lee el servicio (que corre como SYSTEM) o el propio ejecutable del servicio, y con eso hacer que el sistema moviera o escribiera archivos donde quisiera. **Actualizá a la 1.1.0 y tocá «Reinstalar servicio»** en la app: el servicio queda con su propia cuenta, sin permisos de SYSTEM. La app te lo recuerda al abrirse.
