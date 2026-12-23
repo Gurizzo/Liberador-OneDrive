@@ -41,7 +41,7 @@ public sealed class Settings
 
     /// <summary>
     /// Marca las carpetas de origen como "Mantener siempre en este dispositivo" para que OneDrive
-    /// descargue los archivos "solo en línea" y el servicio pueda moverlos sin usar tu cuenta.
+    /// descargue los archivos "solo en línea" y la tarea pueda moverlos.
     /// </summary>
     public bool KeepSourcesDownloaded { get; set; } = true;
 

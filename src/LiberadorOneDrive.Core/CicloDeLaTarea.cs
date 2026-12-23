@@ -1,26 +1,31 @@
-using LiberadorOneDrive.Core;
-
-namespace LiberadorOneDrive.Service;
+namespace LiberadorOneDrive.Core;
 
 /// <summary>
-/// Bucle del servicio: cada pocos segundos revisa si cambió la configuración,
-/// si la app pidió "ejecutar ahora" o si ya toca el siguiente ciclo programado.
+/// Lo que corre la tarea programada («LiberadorOneDrive.exe --tarea»): cada pocos segundos revisa si cambió la
+/// configuración, si la ventana pidió «Ejecutar ahora» o si ya toca el siguiente ciclo. No hay ventana ni consola.
 /// </summary>
-public sealed class MoverWorker : BackgroundService
+public static class CicloDeLaTarea
 {
     private static readonly TimeSpan Tick = TimeSpan.FromSeconds(5);
-    private static readonly TimeSpan FirstRunDelay = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan PrimeraEspera = TimeSpan.FromSeconds(30);
 
-    protected override async Task ExecuteAsync(CancellationToken ct)
+    /// <summary>Corre hasta que se cancela (la tarea la termina Windows). 0 si salió bien, 3 si ya había otra.</summary>
+    public static int Ejecutar(CancellationToken ct = default, string nombreDelCandado = @"Local\LiberadorOneDrive.Tarea")
     {
-        Log.Info($"Servicio iniciado (cuenta: {Environment.UserDomainName}\\{Environment.UserName}).");
-        CerrarPermisosDeDatos();
+        // Una sola a la vez por sesión, aunque alguien la abra a mano además de la tarea.
+        using var candado = new Mutex(true, nombreDelCandado, out var esLaUnica);
+        if (!esLaUnica)
+        {
+            Log.Info("Ya hay otra copia de la tarea corriendo: esta se cierra.");
+            return 3;
+        }
 
+        Log.Info($"Tarea iniciada (usuario: {Environment.UserDomainName}\\{Environment.UserName}).");
         var settings = SettingsStore.Load();
         var settingsStamp = SettingsStore.LastWriteUtc();
         var status = StatusStore.Load();
         var pedidoVisto = FechaDelPedido(); // un pedido anterior al arranque no cuenta
-        var nextRun = DateTime.UtcNow + FirstRunDelay;
+        var nextRun = DateTime.UtcNow + PrimeraEspera;
         Log.Info($"Intervalo configurado: {Describe(settings)}.");
 
         try
@@ -43,13 +48,14 @@ public sealed class MoverWorker : BackgroundService
                 pedidoVisto = pedido;
                 if (runNow || DateTime.UtcNow >= nextRun)
                 {
-                    if (runNow) Log.Info("Ejecución manual solicitada desde la aplicación.");
-                    var result = await Task.Run(() => FileMover.Run(settings, ct), ct);
+                    if (runNow) Log.Info("Ejecución manual solicitada desde la ventana.");
+                    var result = FileMover.Run(settings, ct);
 
                     status.LastRunUtc = DateTime.UtcNow;
                     status.LastMovedCount = result.Moved;
                     status.LastMovedBytes = result.Bytes;
                     status.LastErrorCount = result.Errors;
+                    status.UltimosSinPermiso = result.SinPermiso;
                     status.TotalMovedCount += result.Moved;
                     status.TotalMovedBytes += result.Bytes;
                     status.LastMessage = result.ToString();
@@ -60,47 +66,28 @@ public sealed class MoverWorker : BackgroundService
                 status.HeartbeatUtc = DateTime.UtcNow;
                 StatusStore.Save(status);
 
-                await Task.Delay(Tick, ct);
+                if (ct.WaitHandle.WaitOne(Tick)) break;
             }
         }
         catch (OperationCanceledException)
         {
-            // Parada normal del servicio.
+            // Parada normal.
         }
         catch (Exception ex)
         {
-            Log.Error("Error inesperado en el servicio: " + ex);
-            throw;
+            Log.Error("Error inesperado en la tarea: " + ex);
+            throw; // Windows la reinicia (RestartOnFailure)
         }
         finally
         {
             status.NextRunUtc = null;
             StatusStore.Save(status);
-            Log.Info("Servicio detenido.");
+            Log.Info("Tarea detenida.");
         }
+        return 0;
     }
 
-    /// <summary>
-    /// Si corre como SYSTEM (instalaciones viejas), deja la carpeta de datos con permisos cerrados (solo
-    /// administradores escriben). Con la cuenta virtual u otra cuenta no puede: lo hace la app.
-    /// </summary>
-    private static void CerrarPermisosDeDatos()
-    {
-        try
-        {
-            using var identidad = System.Security.Principal.WindowsIdentity.GetCurrent();
-            if (identidad.IsSystem) PermisosDeDatos.Proteger(AppPaths.DataDir, null);
-        }
-        catch (Exception ex)
-        {
-            Log.Warn("No se pudieron cerrar los permisos de la carpeta de datos: " + ex.Message);
-        }
-    }
-
-    /// <summary>
-    /// Fecha de run-now.flag, que la app reescribe en cada «Ejecutar ahora». El servicio no lo borra (su cuenta no
-    /// puede escribir en la carpeta principal): ejecuta cuando la fecha cambia.
-    /// </summary>
+    /// <summary>Fecha de run-now.flag, que la ventana reescribe en cada «Ejecutar ahora»: se ejecuta cuando cambia.</summary>
     private static DateTime FechaDelPedido()
     {
         try

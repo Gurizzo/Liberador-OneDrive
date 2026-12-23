@@ -12,7 +12,6 @@
         TextOptions.TextFormattingMode="Display">
 
     <Window.Resources>
-        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
     </Window.Resources>
 
     <Grid>
@@ -54,7 +53,7 @@
                         Background="{StaticResource Surface2}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
                     <StackPanel Orientation="Horizontal">
                         <Ellipse x:Name="StatusDot" Width="9" Height="9" Fill="{StaticResource Muted}" VerticalAlignment="Center"/>
-                        <TextBlock x:Name="StatusPillText" Text="Comprobando servicio…" Margin="8,0,0,0" FontSize="13" FontWeight="SemiBold"/>
+                        <TextBlock x:Name="StatusPillText" Text="Comprobando tarea…" Margin="8,0,0,0" FontSize="13" FontWeight="SemiBold"/>
                     </StackPanel>
                 </Border>
             </StackPanel>
@@ -186,7 +185,7 @@
                         <StackPanel>
                             <TextBlock Text="Programación" Style="{StaticResource CardTitle}" Margin="0,0,0,14"/>
 
-                            <TextBlock Text="Ejecutar el servicio cada" Style="{StaticResource Label}"/>
+                            <TextBlock Text="Ejecutar cada" Style="{StaticResource Label}"/>
                             <StackPanel Orientation="Horizontal">
                                 <TextBox x:Name="IntervalBox" Width="90" TextChanged="AnyChanged" PreviewTextInput="Digits_PreviewTextInput"
                                          HorizontalContentAlignment="Center"/>
@@ -247,7 +246,7 @@
                 </StackPanel>
             </ScrollViewer>
 
-            <!-- Columna derecha: servicio y actividad -->
+            <!-- Columna derecha: tarea y actividad -->
             <Grid Grid.Column="2">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
@@ -256,7 +255,7 @@
 
                 <Border Style="{StaticResource Card}">
                     <StackPanel>
-                        <TextBlock Text="Servicio de Windows" Style="{StaticResource CardTitle}" Margin="0,0,0,10"/>
+                        <TextBlock Text="Tarea programada" Style="{StaticResource CardTitle}" Margin="0,0,0,10"/>
 
                         <Grid>
                             <Grid.ColumnDefinitions>
@@ -266,7 +265,7 @@
                             <Grid.RowDefinitions>
                                 <RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/>
                             </Grid.RowDefinitions>
-                            <TextBlock Text="Cuenta" Style="{StaticResource StatKey}"/>
+                            <TextBlock Text="Usuario" Style="{StaticResource StatKey}"/>
                             <TextBlock x:Name="AccountText" Grid.Column="1" Style="{StaticResource StatValue}" Text="—"/>
                             <TextBlock Grid.Row="1" Text="Última ejecución" Style="{StaticResource StatKey}"/>
                             <TextBlock x:Name="LastRunText" Grid.Row="1" Grid.Column="1" Style="{StaticResource StatValue}" Text="—"/>
@@ -279,52 +278,21 @@
                                        Foreground="{StaticResource Accent}" FontWeight="SemiBold"/>
                         </Grid>
 
+                        <TextBlock x:Name="AvisoDeErrores" Style="{StaticResource Hint}" Foreground="{StaticResource Warn}"
+                                   TextWrapping="Wrap" Margin="0,10,0,0" Visibility="Collapsed"/>
+
                         <!-- Instalación -->
                         <StackPanel x:Name="InstallPanel" Margin="0,14,0,0">
                             <Border Background="{StaticResource AccentSoft}" BorderBrush="#402FBF5B" BorderThickness="1" CornerRadius="8" Padding="12,10">
-                                <TextBlock Style="{StaticResource Hint}" Foreground="{StaticResource Text}"
-                                           Text="Se instalará con su propia cuenta (NT SERVICE\LiberadorOneDrive): no necesita contraseña ni PIN y solo puede escribir en tus carpetas de origen y destino. OneDrive descarga los archivos en tu sesión y el servicio los mueve cuando ya están en el disco."/>
+                                <TextBlock x:Name="InstallText" Style="{StaticResource Hint}" Foreground="{StaticResource Text}"
+                                           Text="Se instala como tarea programada de Windows: corre con tu usuario, sin contraseña y sin permisos de administrador, y arranca cuando iniciás sesión."/>
                             </Border>
-                            <CheckBox x:Name="UseAccountCheck" Content="Usar otra cuenta con contraseña (avanzado)" Margin="0,12,0,0"
-                                      IsChecked="False"/>
-                            <StackPanel Visibility="{Binding IsChecked, ElementName=UseAccountCheck, Converter={StaticResource BoolToVis}}">
-                                <Grid Margin="0,10,0,0">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="10"/>
-                                        <ColumnDefinition Width="*"/>
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel>
-                                        <TextBlock Text="Usuario" Style="{StaticResource Label}"/>
-                                        <TextBox x:Name="AccountBox"/>
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="2">
-                                        <TextBlock Text="Contraseña (no el PIN)" Style="{StaticResource Label}"/>
-                                        <PasswordBox x:Name="PasswordBox" PasswordChanged="Password_Changed"/>
-                                    </StackPanel>
-                                </Grid>
-                                <Grid Margin="0,8,0,0">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="*"/>
-                                    </Grid.ColumnDefinitions>
-                                    <Button x:Name="TestCredentialsButton" Content="Comprobar contraseña" Style="{StaticResource Chip}"
-                                            Margin="0" Click="TestCredentials_Click"/>
-                                    <TextBlock x:Name="CredentialsResult" Grid.Column="1" Style="{StaticResource Hint}" Margin="10,0,0,0"
-                                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                </Grid>
-                            </StackPanel>
                         </StackPanel>
 
                         <UniformGrid Columns="2" Margin="0,16,0,0">
-                            <Button x:Name="InstallButton" Content="Instalar servicio" Style="{StaticResource Primary}" Margin="0,0,5,8" Click="Install_Click"/>
-                            <Button x:Name="UninstallButton" Content="Desinstalar" Style="{StaticResource DangerButton}" Margin="5,0,0,8" Click="Uninstall_Click"/>
-                            <Button x:Name="StartButton" Content="&#x25B6;  Iniciar" Margin="0,0,5,0" Click="Start_Click"/>
-                            <Button x:Name="StopButton" Content="&#x25A0;  Detener" Margin="5,0,0,0" Click="Stop_Click"/>
+                            <Button x:Name="InstallButton" Content="Instalar tarea" Style="{StaticResource Primary}" Margin="0,0,5,0" Click="Install_Click"/>
+                            <Button x:Name="UninstallButton" Content="Desinstalar" Style="{StaticResource DangerButton}" Margin="5,0,0,0" Click="Uninstall_Click"/>
                         </UniformGrid>
-                        <Button x:Name="ReinstallButton" Content="Reinstalar servicio (recomendado)" Style="{StaticResource Primary}"
-                                Margin="0,8,0,0" Visibility="Collapsed" Click="Reinstall_Click"
-                                ToolTip="El servicio es de una versión anterior: se vuelve a instalar con su propia cuenta y desde Archivos de programa."/>
                     </StackPanel>
                 </Border>
 

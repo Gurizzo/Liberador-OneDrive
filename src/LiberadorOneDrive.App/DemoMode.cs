@@ -1,17 +1,17 @@
-using System.IO;
+﻿using System.IO;
 using LiberadorOneDrive.Core;
 
 namespace LiberadorOneDrive.App;
 
 /// <summary>
 /// Modo demostración ("LiberadorOneDrive.exe --demo [carpeta]"): crea carpetas de ejemplo con
-/// archivos ficticios, usa su propia carpeta de datos y simula el servicio de Windows.
+/// archivos ficticios, usa su propia carpeta de datos y simula la tarea programada.
 /// No instala nada, no toca OneDrive ni la configuración real.
 /// </summary>
 public static class DemoMode
 {
     public static bool Enabled { get; private set; }
-    public static ServiceState State { get; set; } = ServiceState.NoInstalado;
+    public static EstadoDeLaTarea Estado { get; set; } = EstadoDeLaTarea.NoInstalada;
 
     private static readonly string[] Games = ["Neon Drift", "Skyforge Arena", "Pixel Rally", "Starfall Odyssey"];
 
@@ -39,10 +39,10 @@ public static class DemoMode
             ImagesSource = images,
             Destination = Path.Combine(root, "Xbox multimedia"),
         });
-        Log.Info("Modo demostración: carpetas de ejemplo creadas. El servicio de Windows se simula.");
+        Log.Info("Modo demostración: carpetas de ejemplo creadas. La tarea programada se simula.");
     }
 
-    /// <summary>Simula lo que el servicio escribiría en status.json tras un ciclo.</summary>
+    /// <summary>Simula lo que la tarea escribiría en status.json tras un ciclo.</summary>
     public static void RecordRun(MoveResult result, Settings settings)
     {
         var st = StatusStore.Load();
@@ -50,6 +50,7 @@ public static class DemoMode
         st.LastMovedCount = result.Moved;
         st.LastMovedBytes = result.Bytes;
         st.LastErrorCount = result.Errors;
+        st.UltimosSinPermiso = result.SinPermiso;
         st.TotalMovedCount += result.Moved;
         st.TotalMovedBytes += result.Bytes;
         st.LastMessage = result.ToString();

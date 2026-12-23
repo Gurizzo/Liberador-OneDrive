@@ -7,12 +7,15 @@ public sealed class MoveResult
     public int Pending { get; set; }
     public int Skipped { get; set; }
     public int Errors { get; set; }
+    /// <summary>De los errores, los que fueron «acceso denegado» (hay que mirar los permisos del archivo).</summary>
+    public int SinPermiso { get; set; }
     /// <summary>Archivos que siguen solo en la nube (OneDrive aún no los ha descargado).</summary>
     public int WaitingDownload { get; set; }
 
     public override string ToString() =>
         $"{Moved} movidos ({PathUtil.FormatBytes(Bytes)}), {WaitingDownload} esperando descarga de OneDrive, " +
-        $"{Pending} pendientes por antigüedad, {Skipped} omitidos, {Errors} errores";
+        $"{Pending} pendientes por antigüedad, {Skipped} omitidos, {Errors} errores" +
+        (SinPermiso > 0 ? $" ({SinPermiso} sin permiso)" : "");
 }
 
 public sealed record SourceScan(string Label, string Path, bool Exists, int Files, long Bytes, int CloudOnly);
@@ -123,8 +126,8 @@ public static class FileMover
             return;
         }
 
-        // El servicio puede correr como SYSTEM: no sigue enlaces simbólicos ni junctions y nunca toca
-        // carpetas del sistema, aunque alguien haya cambiado la configuración o las carpetas.
+        // No sigue enlaces simbólicos ni junctions y nunca toca carpetas del sistema, aunque alguien haya
+        // cambiado la configuración o las carpetas.
         if (!RutaSegura(source, label) || !RutaSegura(destRoot, label))
         {
             result.Errors++;
@@ -229,6 +232,7 @@ public static class FileMover
             catch (Exception ex)
             {
                 result.Errors++;
+                if (ex is UnauthorizedAccessException) result.SinPermiso++;
                 Log.Error($"No se pudo mover {file.FullName}: {ex.Message}");
             }
         }

@@ -1,8 +1,8 @@
-using LiberadorOneDrive.Core;
+﻿using LiberadorOneDrive.Core;
 
 namespace LiberadorOneDrive.Pruebas;
 
-/// <summary>Instalador o portable: qué archivo se ofrece en el aviso y qué servicio puede tocar el instalador.</summary>
+/// <summary>Instalador o portable: qué archivo se ofrece en el aviso de versión nueva.</summary>
 [TestClass]
 public class PruebasFormaDeInstalacion
 {
@@ -58,32 +58,5 @@ public class PruebasFormaDeInstalacion
         using var carpeta = new CarpetaDePrueba();
         Directory.CreateDirectory(Path.Combine(carpeta.Raiz, Actualizaciones.MarcadorDeInstalacion));
         Assert.IsFalse(Actualizaciones.EsInstalada(carpeta.Raiz));
-    }
-
-    [TestMethod]
-    [DataRow("\"C:\\Programas\\Liberador\\servicio\\LiberadorOneDrive.Service.exe\"", "C:\\Programas\\Liberador\\servicio\\LiberadorOneDrive.Service.exe")]
-    [DataRow("\"C:\\Con espacio\\x.exe\" --algo", "C:\\Con espacio\\x.exe")]
-    [DataRow("C:\\SinComillas\\x.exe --algo", "C:\\SinComillas\\x.exe")]
-    [DataRow("  \"C:\\a\\x.exe\"  ", "C:\\a\\x.exe")]
-    public void LeeElEjecutableDelServicio(string registrada, string esperado) =>
-        Assert.AreEqual(esperado, ServicioRegistrado.LeerEjecutable(registrada));
-
-    [TestMethod]
-    [DataRow(null)]
-    [DataRow("")]
-    [DataRow("   ")]
-    [DataRow("\"")]
-    public void UnaRutaVaciaNoSeLee(string? registrada) => Assert.IsNull(ServicioRegistrado.LeerEjecutable(registrada));
-
-    [TestMethod]
-    public void SoloEsElMismoServicioSiEsLaMismaCarpeta()
-    {
-        const string propio = "C:\\Users\\Ejemplo\\AppData\\Local\\Programs\\Liberador OneDrive\\servicio\\LiberadorOneDrive.Service.exe";
-        Assert.IsTrue(ServicioRegistrado.EsElMismoEjecutable("\"" + propio + "\"", propio));
-        Assert.IsTrue(ServicioRegistrado.EsElMismoEjecutable("\"" + propio.ToUpperInvariant() + "\"", propio), "sin distinguir mayúsculas");
-        Assert.IsFalse(ServicioRegistrado.EsElMismoEjecutable("\"D:\\Portable\\servicio\\LiberadorOneDrive.Service.exe\"", propio),
-            "el servicio de otra copia no se toca");
-        Assert.IsFalse(ServicioRegistrado.EsElMismoEjecutable(null, propio));
-        Assert.IsFalse(ServicioRegistrado.EsElMismoEjecutable("\"" + propio + ".viejo\"", propio));
     }
 }

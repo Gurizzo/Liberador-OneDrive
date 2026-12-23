@@ -49,6 +49,8 @@ public static class SettingsStore
 
 public sealed class ServiceStatus
 {
+    /// <summary>Archivos que el último ciclo no pudo mover por falta de permisos.</summary>
+    public int UltimosSinPermiso { get; set; }
     public DateTime? LastRunUtc { get; set; }
     public DateTime? NextRunUtc { get; set; }
     public DateTime? HeartbeatUtc { get; set; }
@@ -74,15 +76,12 @@ public static class StatusStore
         }
         catch
         {
-            // El servicio puede estar escribiendo; se reintenta en el siguiente refresco.
+            // La tarea puede estar escribiendo; se reintenta en el siguiente refresco.
         }
         return new ServiceStatus();
     }
 
-    /// <summary>
-    /// Escribe status.json en el mismo archivo (sin .tmp): la cuenta del servicio solo puede modificar ese archivo,
-    /// no crear otros en la carpeta principal. Quien lo lee a mitad de escritura reintenta en el próximo refresco.
-    /// </summary>
+    /// <summary>Quien lo lee a mitad de escritura reintenta en el próximo refresco.</summary>
     public static void Save(ServiceStatus status)
     {
         try

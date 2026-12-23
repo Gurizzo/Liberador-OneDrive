@@ -9,23 +9,16 @@
     <AssemblyName>LiberadorOneDrive</AssemblyName>
     <RootNamespace>LiberadorOneDrive.App</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- Main propio: como tarea arranca sin cargar WPF (la tarea queda residente y liviana). -->
+    <StartupObject>LiberadorOneDrive.App.Program</StartupObject>
     <ApplicationIcon>../../assets/app.ico</ApplicationIcon>
     <Product>Liberador OneDrive</Product>
     <Company>Gurizzo</Company>
     <Authors>Gurizzo</Authors>
     <Copyright>Gurizzo</Copyright>
     <!-- Único lugar donde se define la versión: la leen el Acerca de, el aviso y armar-release.ps1. -->
-    <Version>1.1.0</Version>
+    <Version>1.1.1</Version>
   </PropertyGroup>
-
-  <!-- publish.ps1 pasa la huella (SHA-256) de los archivos del servicio; la app la comprueba antes de copiarlo. -->
-  <ItemGroup Condition="'$(HuellaDelServicio)' != ''">
-    <AssemblyMetadata Include="HuellaDelServicio" Value="$(HuellaDelServicio)" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.16" />
-  </ItemGroup>
 
   <ItemGroup>
     <Resource Include="../../assets/app.ico" Link="Assets/app.ico" />
