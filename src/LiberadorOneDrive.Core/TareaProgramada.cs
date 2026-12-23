@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Security;
 using System.Security.Principal;
@@ -144,11 +144,16 @@ public static class TareaProgramada
     public static void Iniciar(string? nombre = null) =>
         (Buscar(nombre) ?? throw new InvalidOperationException("La tarea no está instalada.")).Run(null);
 
-    /// <summary>Detiene lo que esté corriendo (sin quitar la tarea). Si no está instalada, no hace nada.</summary>
+    /// <summary>
+    /// Detiene lo que esté corriendo (sin quitar la tarea) y espera hasta 15 s a que el proceso termine, para que el
+    /// instalador no encuentre el .exe en uso. Si no está instalada, no hace nada.
+    /// </summary>
     public static void Detener(string? nombre = null)
     {
         var tarea = Buscar(nombre);
-        if (tarea is not null && (int)tarea.State == EstadoCorriendo) tarea.Stop(0);
+        if (tarea is null || (int)tarea.State != EstadoCorriendo) return;
+        tarea.Stop(0);
+        for (var i = 0; i < 150 && (int)tarea.State == EstadoCorriendo; i++) Thread.Sleep(100);
     }
 
     /// <summary>Detiene y quita la tarea. Si no está instalada, no hace nada.</summary>

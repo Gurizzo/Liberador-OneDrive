@@ -7,8 +7,8 @@
 ; - Desde la 1.1.1 no hay servicio de Windows: los archivos los mueve una tarea programada del usuario (sin
 ;   administrador) que instala la app desde su ventana. El instalador solo la toca con
 ;   «LiberadorOneDrive.exe --orden-tarea detener|quitar», y solo si es la tarea de ESTA copia:
-;     · al actualizar, detiene la tarea antes de copiar archivos (si no, el .exe estaría en uso); la app la
-;       vuelve a iniciar al abrirse;
+;     · al actualizar, la detiene antes de copiar archivos (si no, el .exe estaría en uso). Si estaba corriendo,
+;       en una actualización silenciosa la vuelve a iniciar al terminar; en la normal la app la inicia al abrirse;
 ;     · al desinstalar, la quita.
 ; - El servicio de la 1.0.0 o 1.1.0 lo migra la app (pide administrador una sola vez, desde su ventana).
 ; - Al desinstalar pregunta si borrar la configuración (No por defecto). Borra solo archivos propios, por
@@ -24,7 +24,12 @@
 #ifndef Salida
   #define Salida "..\release"
 #endif
-; Solo para probar el instalador sin tocar la configuración real: /DCarpetaDatos=...
+; Solo para probar el instalador sin tocar la configuración real: /DCarpetaDatos=... y /DNombreTarea=...
+#ifndef NombreTarea
+  #define ArgumentoNombre ""
+#else
+  #define ArgumentoNombre " --nombre " + NombreTarea
+#endif
 #ifndef CarpetaDatos
   #define CarpetaDatos "{localappdata}\LiberadorOneDrive"
 #endif
@@ -72,6 +77,10 @@ Name: "es"; MessagesFile: "compiler:Languages\Spanish.isl"
 [Tasks]
 Name: "escritorio"; Description: "Crear un acceso directo en el escritorio"; GroupDescription: "Accesos directos:"
 
+[InstallDelete]
+; La 1.1.0 dejaba una copia del servicio en {app}\servicio; la migración la quita, esto cubre una actualización sin migrar.
+Type: filesandordirs; Name: "{app}\servicio"
+
 [Files]
 Source: "{#Carpeta}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "instalado.txt"; DestDir: "{app}"; Flags: ignoreversion
@@ -89,6 +98,9 @@ const
   AtributoEnlace = $400; { FILE_ATTRIBUTE_REPARSE_POINT: junction o enlace simbólico }
   Salto = #13#10;
 
+var
+  TareaEstabaCorriendo: Boolean;
+
 { True si la app instalada ya conoce «--orden-tarea» (desde la 1.1.1). Una más vieja es de administrador y
   abriría su ventana: no se la ejecuta. }
 function AppConOrdenesDeTarea(Carpeta: String): Boolean;
@@ -105,7 +117,7 @@ function OrdenALaTarea(Carpeta, Orden: String): Integer;
 var
   Codigo: Integer;
 begin
-  if not Exec(AddBackslash(Carpeta) + 'LiberadorOneDrive.exe', '--orden-tarea ' + Orden, '', SW_HIDE, ewWaitUntilTerminated, Codigo) then
+  if not Exec(AddBackslash(Carpeta) + 'LiberadorOneDrive.exe', '--orden-tarea ' + Orden + '{#ArgumentoNombre}', '', SW_HIDE, ewWaitUntilTerminated, Codigo) then
     Codigo := -1;
   Log(Format('Orden a la tarea "%s": resultado %d', [Orden, Codigo]));
   Result := Codigo;
@@ -126,15 +138,24 @@ end;
 
 { ---------------- Instalar / actualizar ---------------- }
 
-{ Antes de copiar archivos: si la tarea es de esta carpeta y está corriendo, se detiene (si no, el .exe estaría en uso).
-  La app la vuelve a iniciar cuando se abre. }
-procedure CurStepChanged(CurStep: TSetupStep);
+{ Antes de copiar archivos: si la tarea es de esta carpeta, se detiene (si no, el .exe estaría en uso). La orden devuelve
+  10 si la frenó estando en marcha. }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Carpeta: String;
 begin
-  if CurStep <> ssInstall then Exit;
+  Result := '';
+  TareaEstabaCorriendo := False;
   Carpeta := ExpandConstant('{app}');
-  if AppConOrdenesDeTarea(Carpeta) then OrdenALaTarea(Carpeta, 'detener');
+  if AppConOrdenesDeTarea(Carpeta) then
+    TareaEstabaCorriendo := OrdenALaTarea(Carpeta, 'detener') = 10;
+end;
+
+{ En una actualización silenciosa nadie abre la app después: si la tarea corría, se vuelve a iniciar. }
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if (CurStep = ssPostInstall) and TareaEstabaCorriendo and WizardSilent then
+    OrdenALaTarea(ExpandConstant('{app}'), 'iniciar');
 end;
 
 { ---------------- Desinstalar ---------------- }

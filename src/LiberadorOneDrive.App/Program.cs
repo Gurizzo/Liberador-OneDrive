@@ -1,4 +1,4 @@
-using System.Runtime.CompilerServices;
+﻿using System.Runtime.CompilerServices;
 using LiberadorOneDrive.Core;
 
 namespace LiberadorOneDrive.App;
@@ -45,6 +45,24 @@ public static class Program
     /// 0 si salió bien (o no había nada), 1 si falló, 2 si la tarea es de otra copia de la app (no se toca), 3 si la
     /// orden no existe y 10 si «detener» frenó una tarea que estaba corriendo (el instalador la vuelve a iniciar).
     /// </summary>
+    /// <summary>Espera hasta 15 s a que no quede otro proceso con este mismo .exe (el Programador marca la tarea como detenida un instante antes).</summary>
+    private static void EsperarQueTermineElPrograma()
+    {
+        var ruta = Environment.ProcessPath!;
+        for (var i = 0; i < 150; i++)
+        {
+            var quedan = false;
+            foreach (var p in System.Diagnostics.Process.GetProcessesByName(System.IO.Path.GetFileNameWithoutExtension(ruta)))
+            {
+                try { quedan |= p.Id != Environment.ProcessId && string.Equals(p.MainModule?.FileName, ruta, StringComparison.OrdinalIgnoreCase); }
+                catch { /* sin acceso: no es nuestro */ }
+                finally { p.Dispose(); }
+            }
+            if (!quedan) return;
+            System.Threading.Thread.Sleep(100);
+        }
+    }
+
     private static int OrdenDeTarea(string orden, string? nombre)
     {
         if (orden is not ("detener" or "quitar" or "iniciar")) return 3;
@@ -59,7 +77,7 @@ public static class Program
             }
             var corria = estado == EstadoDeLaTarea.Corriendo;
             if (orden == "iniciar") TareaProgramada.Iniciar(nombre);
-            else if (orden == "detener") TareaProgramada.Detener(nombre);
+            else if (orden == "detener") { TareaProgramada.Detener(nombre); EsperarQueTermineElPrograma(); }
             else TareaProgramada.Quitar(nombre);
             Log.Info($"Instalador: orden «{orden}» cumplida.");
             return orden == "detener" && corria ? 10 : 0;
