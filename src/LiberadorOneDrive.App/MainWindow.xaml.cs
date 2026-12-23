@@ -395,8 +395,8 @@ public partial class MainWindow : Window
         if (anterior && MessageBox.Show(this,
                 "Hay una instalación anterior (servicio de Windows de la 1.0.0 o 1.1.0). Se va a reemplazar por la tarea:\n\n" +
                 "• Se conservan tu configuración y tus totales.\n" +
-                "• Se detiene y se quita el servicio, con sus permisos en tus carpetas, su clave del registro y su copia en " +
-                "Archivos de programa.\n\nWindows va a pedir permiso de administrador para quitar el servicio. ¿Seguir?",
+                "• Se detiene y se quita el servicio, la regla de permisos que puso en tus carpetas, su clave del registro y su copia en " +
+                "Archivos de programa.\n• No se borra C:\\ProgramData\\LiberadorOneDrive: la podés borrar a mano.\n\nWindows va a pedir permiso de administrador para quitar el servicio. ¿Seguir?",
                 "Migrar a la tarea programada", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
 
         await RunBusy("Instalando tarea…", async () =>

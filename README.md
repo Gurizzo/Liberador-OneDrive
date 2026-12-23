@@ -28,7 +28,7 @@ La app no pide permisos de administrador: la tarea que mueve los archivos corre 
 
 - **Actualizar**: instala la versión nueva encima (o reemplaza la carpeta de la portable). La configuración queda igual. El instalador detiene la tarea antes de copiar los archivos y la app la vuelve a iniciar al abrirse. Con la portable: cierra la tarea desde la app vieja (**Desinstalar**), reemplaza la carpeta y toca **Instalar tarea** en la nueva.
 - **Desinstalar** (versión instalada): el desinstalador quita la tarea programada si es la de esa carpeta (la de otra copia no se toca). Si no puede, avisa y desinstala igual: la tarea se puede borrar desde el Programador de tareas de Windows.
-- Después pregunta si borrar también la configuración, con **No** por defecto. Si dices que sí, borra solo los archivos propios de la app (ver [Archivos](#archivos)) y nunca tus clips ni capturas ni nada de OneDrive. En una desinstalación silenciosa (`/SILENT`) no borra nada.
+- Después pregunta si borrar también la configuración, con **No** por defecto. Si dices que sí, borra solo los archivos propios de la app (ver [Archivos](#archivos)) y no toca tus clips ni capturas ni nada de OneDrive. En una desinstalación silenciosa (`/SILENT`) no borra nada.
 - **Portable**: desde la app, toca **Desinstalar** (quita la tarea) y luego borra la carpeta.
 
 ### Migrar desde la 1.0.0 o la 1.1.0
@@ -36,8 +36,10 @@ La app no pide permisos de administrador: la tarea que mueve los archivos corre 
 Esas versiones movían los archivos con un servicio de Windows. En la 1.1.1 lo reemplaza una tarea programada, porque la cuenta del servicio no podía tocar los clips que Xbox deja con permisos propios (fallaban con «Access to the path is denied»). Al abrir la 1.1.1 la ventana lo detecta y ofrece **Migrar a la tarea**:
 
 - Copia tu configuración y tus totales a `%LOCALAPPDATA%\LiberadorOneDrive` (no se pierden ni se borran antes de tiempo).
-- Windows pide permiso de administrador **una sola vez** para detener y quitar el servicio, los permisos que se le dieron en tus carpetas, su clave de `HKLM\SOFTWARE\LiberadorOneDrive`, su copia en `C:\Program Files\Liberador OneDrive` y la carpeta `C:\ProgramData\LiberadorOneDrive`.
-- Recién cuando el servicio ya no existe se instala la tarea: nunca mueven los dos a la vez. Si no aceptas el permiso o algo falla antes de quitar el servicio, todo queda como estaba.
+- Si la carpeta anterior (`C:\ProgramData\LiberadorOneDrive`) no es de SYSTEM ni de Administradores, la app te muestra las rutas y pide confirmación antes de leerla.
+- Windows pide permiso de administrador **una sola vez** para detener y quitar el servicio, la regla de «Modificar» que la 1.1.0 le puso en tus carpetas (solo esa regla exacta; no se tocan rutas con enlaces), su clave de `HKLM\SOFTWARE\LiberadorOneDrive` y su copia en `C:\Program Files\Liberador OneDrive`. Esta versión **no borra** `C:\ProgramData\LiberadorOneDrive`: la deja como estaba y, cuando quieras, la puedes borrar a mano.
+- La tarea se instala recién cuando la app comprueba que el servicio ya no existe (o está detenido y marcado para borrar), para que no muevan los dos a la vez. La app solo da por buena la limpieza si el guion termina con éxito (0) o con «quedó algo sin quitar» (2, con el detalle en el registro); cualquier otro resultado se informa como falla y no se instala la tarea.
+- Si el servicio no se pudo quitar, el guion lo vuelve a iniciar para dejarlo como estaba; si ni eso pudo, la ventana dice que quedó detenido. Si falla un permiso, la clave de `HKLM` no se borra, para poder reintentar.
 
 Si prefieres hacerlo a mano, en «Terminal (Administrador)»: `sc.exe stop LiberadorOneDrive` y `sc.exe delete LiberadorOneDrive`.
 
@@ -81,9 +83,9 @@ Deja en `release\` el `-setup.exe`, el `-win-x64.zip` y muestra el SHA-256 de ca
 
 1. Abre `LiberadorOneDrive.exe` con doble clic (no hace falta «Ejecutar como administrador»; de hecho conviene que no).
 2. Revisa las carpetas, el intervalo y las opciones, y pulsa **Guardar configuración**.
-3. En **Tarea programada**, pulsa **Instalar tarea**. Se crea una tarea de Windows que corre con **tu usuario**, solo cuando tienes la sesión iniciada, sin contraseña y con privilegios limitados (nunca «los más altos»). Arranca cuando inicias sesión, no tiene límite de tiempo, corre también con batería, se reinicia si falla y no admite dos copias a la vez. No abre ninguna ventana.
+3. En **Tarea programada**, pulsa **Instalar tarea**. Se crea una tarea de Windows que corre con **tu usuario**, solo cuando tienes la sesión iniciada, sin contraseña y con privilegios limitados (no los más altos). Se llama `LiberadorOneDrive-<SID de tu usuario>` (puedes verla con `Get-ScheduledTask LiberadorOneDrive-*`). Arranca cuando inicias sesión, no tiene límite de tiempo, corre también con batería, se reinicia si falla y no admite dos copias a la vez. No abre ninguna ventana.
 4. Si cambias algo en la app, la tarea lo aplica a los pocos segundos de guardar.
-5. **Ejecutar ahora** le pide a la tarea un ciclo inmediato (la inicia antes si estaba detenida). Los archivos los mueve siempre la tarea; en el modo demo los mueve la app, dentro de la carpeta de la demo.
+5. **Ejecutar ahora** le pide a la tarea un ciclo inmediato (la inicia antes si estaba detenida). Los archivos los mueve la tarea; en el modo demo los mueve la app, dentro de la carpeta de la demo.
 6. Si un ciclo no pudo mover archivos por falta de permisos, la tarjeta **Tarea programada** lo muestra en naranja («no pudo mover N archivo(s) por falta de permisos») sin que tengas que abrir el registro.
 7. **Desinstalar** quita la tarea. Los archivos ya movidos y tu configuración no se tocan.
 
@@ -103,7 +105,7 @@ Si abres la app con otra cuenta de administrador (por ejemplo, aceptando el avis
 ### Acerca de y aviso de versión nueva
 
 - **Acerca de** (botón arriba a la derecha): nombre y versión de la app, autor, enlaces al [portfolio](https://gurizzo.github.io/Portfolio/) y a este repo, y los créditos de lo que es de terceros.
-- **Aviso de versión nueva** (en las versiones posteriores a la 1.0.0): al abrir la ventana, como mucho una vez por día, la app mira si hay un Release más nuevo. Si lo hay, muestra un aviso con **Descargar** (abre en el navegador el archivo que corresponde: el instalador si la app se instaló con él, el zip si es la portable) y **Ahora no** (no vuelve a avisar de esa versión). Nunca descarga ni instala nada sola.
+- **Aviso de versión nueva** (en las versiones posteriores a la 1.0.0): al abrir la ventana, como mucho una vez por día, la app mira si hay un Release más nuevo. Si lo hay, muestra un aviso con **Descargar** (abre en el navegador el archivo que corresponde: el instalador si la app se instaló con él, el zip si es la portable) y **Ahora no** (no vuelve a avisar de esa versión). No descarga ni instala nada sola.
 
 ## Cosas a tener en cuenta
 
@@ -121,9 +123,11 @@ Si abres la app con otra cuenta de administrador (por ejemplo, aceptando el avis
 ## Seguridad
 
 - **La tarea corre con tu usuario, sin elevar.** Es una tarea del Programador de tareas de Windows con tu cuenta, token interactivo y nivel de ejecución «limitado». No usa contraseñas, no corre como SYSTEM ni como administrador, y puede tocar lo mismo que ya puedes tocar tú (incluidos los clips que Xbox deja con permisos propios). La app instala la tarea solo si el usuario del proceso es el mismo que tiene la sesión abierta.
-- **La app ya no pide administrador.** Todo lo que escribe (configuración, estado, registro) está en `%LOCALAPPDATA%\LiberadorOneDrive`, tu carpeta. Lo único que necesita permisos es quitar el servicio de la 1.0.0/1.1.0, y eso lo hace un PowerShell de Windows elevado con un guion que viaja en la línea de comandos: no se ejecuta con permisos de administrador ningún archivo que un programa sin privilegios pueda cambiar (ni la app, que está en una carpeta tuya).
-- Las carpetas tienen que tener la forma `X:\carpeta` (un disco de esta PC): no se aceptan rutas de red, `\\?\`, `\\.\` ni `:` después de la unidad. La tarea nunca mueve ni escribe archivos dentro de Windows, Archivos de programa ni ProgramData, y no sigue enlaces simbólicos, junctions ni unidades hechas con `subst` (compara la ruta real de cada carpeta).
-- Al migrar, la configuración anterior se copia solo si es válida (la de la 1.0.0 podía modificarla cualquier usuario de la PC).
+- **La app ya no pide administrador.** Todo lo que escribe (configuración, estado, registro) está en `%LOCALAPPDATA%\LiberadorOneDrive`, tu carpeta. Lo único que necesita permisos es quitar el servicio de la 1.0.0/1.1.0, y eso lo hace un PowerShell de Windows elevado con un guion que viaja en la línea de comandos: el guion no ejecuta con permisos de administrador archivos que un programa sin privilegios pueda cambiar (ni la app, que está en una carpeta tuya), fija el `PSModulePath` a los módulos de Windows y llama a `sc.exe` y `cmd.exe` por ruta completa. No se afirma que sea imposible de abusar: es una reducción del riesgo.
+- Las carpetas tienen que tener la forma `X:\carpeta` (un disco de esta PC): no se aceptan rutas de red, `\\?\`, `\\.\` ni `:` después de la unidad. La tarea rechaza mover o escribir archivos dentro de Windows, Archivos de programa y ProgramData, y no sigue enlaces simbólicos, junctions ni unidades hechas con `subst` (compara la ruta real de cada carpeta).
+- Al migrar, la configuración anterior se copia solo si es válida (la de la 1.0.0 podía modificarla cualquier usuario de la PC) y, si la carpeta de origen no es de SYSTEM ni de Administradores, solo después de que lo confirmes.
+- Si la configuración existe pero no se puede leer (archivo roto, vacío o un enlace), la tarea **no mueve nada** y lo avisa en la ventana, en vez de usar las carpetas por defecto.
+- Entre discos distintos, la tarea copia siempre a un archivo `.partial` y lo renombra al final: si se corta a mitad (por ejemplo al detenerla), no queda un archivo incompleto con el nombre final. Un `.partial` viejo se sobrescribe en el ciclo siguiente.
 - Los archivos que Xbox deja en OneDrive tienen una lista de permisos protegida (solo SYSTEM, Administradores y tu usuario) y la carpeta de OneDrive niega borrar archivos a «Todos»: tu usuario puede mover los clips porque es su dueño con control total.
 
 ## Archivos
