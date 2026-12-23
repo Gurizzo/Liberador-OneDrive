@@ -266,7 +266,7 @@ public static class FileMover
     internal static bool MismoVolumen(string a, string b) =>
         string.Equals(Path.GetPathRoot(a), Path.GetPathRoot(b), StringComparison.OrdinalIgnoreCase);
 
-    private static void MoveOne(FileInfo file, string target, bool overwrite)
+    internal static void MoveOne(FileInfo file, string target, bool overwrite)
     {
         // Entre volúmenes, File.Move copia directo al nombre final: si el proceso se corta (la tarea puede
         // terminarla Windows) queda un archivo incompleto con ese nombre. Por eso ahí se copia siempre por .partial.
@@ -303,12 +303,17 @@ public static class FileMover
             throw;
         }
 
+        // El atributo «solo lectura» se copia con el archivo y impide borrarlo: se saca del original para borrarlo
+        // y, si el borrado falla igual, se restaura y se deshace la copia (sin perder nunca el original).
+        var atributos = file.Attributes;
         try
         {
+            if ((atributos & FileAttributes.ReadOnly) != 0) File.SetAttributes(file.FullName, atributos & ~FileAttributes.ReadOnly);
             File.Delete(file.FullName);
         }
         catch
         {
+            try { if (File.Exists(file.FullName)) File.SetAttributes(file.FullName, atributos); } catch { /* ignorado */ }
             // Si no se puede borrar el original, se deshace la copia para no duplicar archivos.
             TryDelete(target);
             throw;
@@ -426,6 +431,12 @@ public static class FileMover
 
     private static void TryDelete(string path)
     {
-        try { if (File.Exists(path)) File.Delete(path); } catch { /* ignorado */ }
+        try
+        {
+            if (!File.Exists(path)) return;
+            File.SetAttributes(path, File.GetAttributes(path) & ~FileAttributes.ReadOnly);
+            File.Delete(path);
+        }
+        catch { /* ignorado */ }
     }
 }

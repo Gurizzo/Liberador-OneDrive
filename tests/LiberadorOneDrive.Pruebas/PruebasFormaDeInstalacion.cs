@@ -1,4 +1,4 @@
-﻿using LiberadorOneDrive.Core;
+using LiberadorOneDrive.Core;
 
 namespace LiberadorOneDrive.Pruebas;
 

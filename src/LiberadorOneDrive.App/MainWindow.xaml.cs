@@ -66,9 +66,20 @@ public partial class MainWindow : Window
     private void ConfirmarCarpetaAnterior()
     {
         if (DemoMode.Enabled || _carpetaAnteriorConfirmada) return;
-        if (MigracionDeDatos.Copiar(AppPaths.CarpetaDatosAnterior, AppPaths.DataDir) != ResultadoDeCopia.RequiereConfirmacion) return;
+        string? carpetas;
+        try
+        {
+            if (MigracionDeDatos.Copiar(AppPaths.CarpetaDatosAnterior, AppPaths.DataDir) != ResultadoDeCopia.RequiereConfirmacion) return;
+            carpetas = MigracionDeDatos.ResumenDeCarpetas(AppPaths.CarpetaDatosAnterior);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("No se pudo revisar la carpeta de la instalación anterior: " + ex.Message);
+            return;
+        }
         if (MessageBox.Show(this,
                 $"La carpeta de la instalación anterior no pertenece al sistema ni a los administradores:\n\n{AppPaths.CarpetaDatosAnterior}\n\n" +
+                (carpetas is null ? "No se pudo leer su configuración.\n\n" : "Su configuración usa estas carpetas:\n" + carpetas + "\n\n") +
                 $"¿Copiar su configuración y sus totales a {AppPaths.DataDir}? Solo se copia la configuración si es válida. " +
                 "Si no la reconocés, elegí No.", "Carpeta anterior", MessageBoxButton.YesNo, MessageBoxImage.Warning,
                 MessageBoxResult.No) != MessageBoxResult.Yes) return;

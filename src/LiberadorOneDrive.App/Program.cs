@@ -1,4 +1,4 @@
-﻿using System.Runtime.CompilerServices;
+using System.Runtime.CompilerServices;
 using LiberadorOneDrive.Core;
 
 namespace LiberadorOneDrive.App;
@@ -41,10 +41,6 @@ public static class Program
         return app.Run();
     }
 
-    /// <summary>
-    /// 0 si salió bien (o no había nada), 1 si falló, 2 si la tarea es de otra copia de la app (no se toca), 3 si la
-    /// orden no existe y 10 si «detener» frenó una tarea que estaba corriendo (el instalador la vuelve a iniciar).
-    /// </summary>
     /// <summary>Espera hasta 15 s a que no quede otro proceso con este mismo .exe (el Programador marca la tarea como detenida un instante antes).</summary>
     private static void EsperarQueTermineElPrograma()
     {
@@ -63,6 +59,10 @@ public static class Program
         }
     }
 
+    /// <summary>
+    /// 0 si salió bien (o no había nada), 1 si falló, 2 si la tarea es de otra copia de la app (no se toca), 3 si la
+    /// orden no existe y 10 si «detener» frenó una tarea que estaba corriendo (el instalador la vuelve a iniciar).
+    /// </summary>
     private static int OrdenDeTarea(string orden, string? nombre)
     {
         if (orden is not ("detener" or "quitar" or "iniciar")) return 3;

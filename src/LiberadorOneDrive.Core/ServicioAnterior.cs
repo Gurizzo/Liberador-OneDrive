@@ -108,14 +108,15 @@ public static class ServicioAnterior
     public static string Guion(string servicio, string raizRegistro, string clave, string carpetaProgramas) => $$"""
         $env:PSModulePath = "$PSHOME\Modules"
         $ErrorActionPreference = 'Stop'
-        $sys = Join-Path $env:SystemRoot 'System32'
+        $sys = [Environment]::SystemDirectory
         $fallos = 0
         $fallosDePermisos = 0
         function Intentar([scriptblock]$bloque, [string]$que) {
           try { & $bloque } catch { $script:fallos++; Write-Output ("No se pudo " + $que + ": " + $_.Exception.Message) }
         }
+        # OneDrive marca su carpeta raíz como punto de reanálisis, pero no es un enlace: LinkType queda vacío. Un junction o un enlace simbólico sí lo traen.
         function EsEnlace([string]$ruta) {
-          (Get-Item -LiteralPath $ruta -Force).Attributes -band [IO.FileAttributes]::ReparsePoint
+          [bool](Get-Item -LiteralPath $ruta -Force).LinkType
         }
         function ConEnlaceArriba([string]$ruta) {
           for ($r = $ruta; $r; $r = Split-Path -Parent $r) { if ((Test-Path -LiteralPath $r) -and (EsEnlace $r)) { return $true } }
@@ -159,7 +160,7 @@ public static class ServicioAnterior
                 $_.IdentityReference -eq $sid -and $_.AccessControlType -eq 'Allow' -and [int]$_.FileSystemRights -eq 0x1301BF -and
                 $_.InheritanceFlags -eq 'ContainerInherit, ObjectInherit' -and $_.PropagationFlags -eq 'None' })
               if ($reglas.Count -eq 0) { continue }
-              foreach ($r in $reglas) { [void]$acl.RemoveAccessRule($r) }
+              foreach ($r in $reglas) { [void]$acl.RemoveAccessRuleSpecific($r) }
               $d.SetAccessControl($acl)
             } catch { $fallos++; $fallosDePermisos++; Write-Output ('No se pudo quitar el permiso en ' + $c + ': ' + $_.Exception.Message) }
           }

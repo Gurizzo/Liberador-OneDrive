@@ -145,6 +145,24 @@ public class PruebasMigracion
     }
 
     [TestMethod]
+    public void UnStatusDeLaTareaQueNoSePuedeLeerAhoraNoSePisaConLosTotalesViejos()
+    {
+        using var c = new CarpetaDePrueba();
+        var anterior = Path.Combine(c.Raiz, "anterior");
+        var nueva = Path.Combine(c.Raiz, "nueva");
+        Directory.CreateDirectory(nueva);
+        Guardar(anterior, Valida(c.Raiz), new ServiceStatus { TotalMovedCount = 99 });
+        var destino = Path.Combine(nueva, "status.json");
+        File.WriteAllText(destino, JsonSerializer.Serialize(new ServiceStatus { TotalMovedCount = 20, HeartbeatUtc = DateTime.UtcNow }, SettingsStore.JsonOptions));
+        // Abierto para escribir y sin permitir leer: se puede pisar pero no leer (como una escritura de la tarea en curso).
+        using (new FileStream(destino, FileMode.Open, FileAccess.Write, FileShare.Write))
+        {
+            Assert.IsTrue(MigracionDeDatos.CopiarTotales(anterior, nueva));
+        }
+        Assert.AreEqual(20, Totales(nueva), "no se pisa un archivo de la tarea que no se pudo leer");
+    }
+
+    [TestMethod]
     public void SiLosTotalesNoSeLeenSeAvisaYSeReintentaDespues()
     {
         using var c = new CarpetaDePrueba();
@@ -259,6 +277,107 @@ public class PruebasMigracion
             Assert.IsTrue(File.Exists(Path.Combine(ajena, "importante.txt")), "lo que había detrás del enlace no se toca");
             Assert.IsTrue(AclTexto(ajena).Contains(SidDelServicio), "no se cambian permisos a través de un enlace");
             Assert.IsNotNull(Microsoft.Win32.Registry.CurrentUser.OpenSubKey(clave), "con un permiso sin quitar, la clave queda para reintentar");
+        }
+        finally
+        {
+            Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(clave, throwOnMissingSubKey: false);
+        }
+    }
+
+    // ───────── Raíz de sincronización de la nube (OneDrive la marca como punto de reanálisis, pero no es un enlace) ─────────
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private struct CfRegistro
+    {
+        public uint Tam; public string Proveedor; public string Version;
+        public IntPtr Identidad; public uint LongIdentidad; public IntPtr IdArchivo; public uint LongIdArchivo; public Guid IdProveedor;
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct CfPoliticas
+    {
+        public uint Tam; public ushort HidratacionPrimaria, HidratacionModificador, PoblacionPrimaria, PoblacionModificador;
+        public uint EnSincronia, EnlacesDuros, GestionDeMarcadores;
+    }
+
+    [System.Runtime.InteropServices.DllImport("cldapi.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int CfRegisterSyncRoot(string ruta, ref CfRegistro registro, ref CfPoliticas politicas, uint banderas);
+
+    [System.Runtime.InteropServices.DllImport("cldapi.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int CfUnregisterSyncRoot(string ruta);
+
+    [System.Runtime.InteropServices.DllImport("cldapi.dll")]
+    private static extern int CfConvertToPlaceholder(Microsoft.Win32.SafeHandles.SafeFileHandle archivo, byte[] identidad, uint largo, uint banderas, IntPtr usn, IntPtr superpuesto);
+
+    /// <summary>Convierte la carpeta en marcador de posición de la nube: lo que hace OneDrive con su raíz (punto de reanálisis que no es un enlace).</summary>
+    [System.Runtime.InteropServices.DllImport("cldapi.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int CfConnectSyncRoot(string ruta, long[] callbacks, IntPtr contexto, uint banderas, out long llave);
+
+    [System.Runtime.InteropServices.DllImport("cldapi.dll")]
+    private static extern int CfDisconnectSyncRoot(long llave);
+
+    private static int ConvertirEnMarcador(string carpeta)
+    {
+        using var h = File.OpenHandle(carpeta, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete, (FileOptions)0x02000000 /* FILE_FLAG_BACKUP_SEMANTICS */);
+        return CfConvertToPlaceholder(h, new byte[] { 1 }, 1, 1 /* MARK_IN_SYNC */, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    [TestMethod]
+    public void UnaCarpetaDentroDeUnaRaizDeSincronizacionDeLaNubeNoSeTomaPorEnlace()
+    {
+        using var c = new CarpetaDePrueba();
+        var raiz = Directory.CreateDirectory(Path.Combine(c.Raiz, "NubePrueba")).FullName;
+        var origen = Directory.CreateDirectory(Path.Combine(raiz, "Videos", "Xbox")).FullName; // antes de registrar: sin proveedor conectado no se pueden crear carpetas
+        DarPermiso(origen, System.Security.AccessControl.FileSystemRights.Modify);
+        var registro = new CfRegistro { Tam = (uint)System.Runtime.InteropServices.Marshal.SizeOf<CfRegistro>(), Proveedor = "PruebaLiberador", Version = "1.0", IdProveedor = Guid.NewGuid() };
+        var politicas = new CfPoliticas { Tam = (uint)System.Runtime.InteropServices.Marshal.SizeOf<CfPoliticas>(), HidratacionPrimaria = 2, PoblacionPrimaria = 2 };
+        var hr = CfRegisterSyncRoot(raiz, ref registro, ref politicas, 0);
+        if (hr != 0) Assert.Inconclusive($"Este Windows no dejó registrar una raíz de sincronización (HRESULT 0x{hr:X8}).");
+        var clave = @"Software\LiberadorPrueba-" + Guid.NewGuid().ToString("N");
+        long? conectado = null;
+        try
+        {
+            // Tabla de callbacks vacía: solo el terminador (tipo CF_CALLBACK_TYPE_NONE = 0xFFFFFFFF, sin función).
+            var hrConexion = CfConnectSyncRoot(raiz, new long[] { 0xFFFFFFFFL, 0 }, IntPtr.Zero, 0, out var llave);
+            if (hrConexion != 0) Assert.Inconclusive($"No se pudo conectar la raíz de prueba (HRESULT 0x{hrConexion:X8}).");
+            conectado = llave;
+            var marcador = Path.Combine(raiz, "Videos"); // carpeta intermedia, entre la raíz y la de origen
+            var conv = ConvertirEnMarcador(marcador);
+            if (conv != 0) Assert.Inconclusive($"No se pudo convertir la carpeta en marcador de la nube (HRESULT 0x{conv:X8}).");
+            Assert.IsTrue((File.GetAttributes(marcador) & FileAttributes.ReparsePoint) != 0, "la carpeta de la nube tiene que ser un punto de reanálisis, como la de OneDrive");
+            using (ClaveDePrueba(clave, origen)) { }
+
+            var (codigo, salida) = CorrerGuion(ServicioAnterior.Guion("LiberadorServicioQueNoExiste", "HKCU:", clave, Path.Combine(c.Raiz, "ArchivosDePrograma")));
+
+            Assert.AreEqual(0, codigo, salida);
+            Assert.IsFalse(AclTexto(origen).Contains(SidDelServicio), "la regla del servicio tiene que quitarse dentro de la carpeta de la nube");
+            Assert.IsNull(Microsoft.Win32.Registry.CurrentUser.OpenSubKey(clave));
+        }
+        finally
+        {
+            Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(clave, throwOnMissingSubKey: false);
+            if (conectado is not null) CfDisconnectSyncRoot(conectado.Value);
+            CfUnregisterSyncRoot(raiz);
+        }
+    }
+
+    [TestMethod]
+    public void UnaCarpetaDentroDeUnJunctionSiSeRechaza()
+    {
+        using var c = new CarpetaDePrueba();
+        var clave = @"Software\LiberadorPrueba-" + Guid.NewGuid().ToString("N");
+        var real = Directory.CreateDirectory(Path.Combine(c.Raiz, "real", "Xbox")).FullName;
+        DarPermiso(real, System.Security.AccessControl.FileSystemRights.Modify);
+        var enlace = Path.Combine(c.Raiz, "enlace");
+        PruebasSeguridad.CrearJunction(enlace, Path.Combine(c.Raiz, "real"));
+        using (ClaveDePrueba(clave, Path.Combine(enlace, "Xbox"))) { }
+        try
+        {
+            var (codigo, salida) = CorrerGuion(ServicioAnterior.Guion("LiberadorServicioQueNoExiste", "HKCU:", clave, Path.Combine(c.Raiz, "ArchivosDePrograma")));
+
+            Assert.AreEqual(2, codigo, salida);
+            Assert.IsTrue(AclTexto(real).Contains(SidDelServicio), "no se cambian permisos a través de un junction");
+            Assert.IsNotNull(Microsoft.Win32.Registry.CurrentUser.OpenSubKey(clave));
         }
         finally
         {

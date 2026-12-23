@@ -8,7 +8,7 @@
 ;   administrador) que instala la app desde su ventana. El instalador solo la toca con
 ;   «LiberadorOneDrive.exe --orden-tarea detener|quitar», y solo si es la tarea de ESTA copia:
 ;     · al actualizar, la detiene antes de copiar archivos (si no, el .exe estaría en uso). Si estaba corriendo,
-;       en una actualización silenciosa la vuelve a iniciar al terminar; en la normal la app la inicia al abrirse;
+;       la vuelve a iniciar al terminar (silenciosa o no);
 ;     · al desinstalar, la quita.
 ; - El servicio de la 1.0.0 o 1.1.0 lo migra la app (pide administrador una sola vez, desde su ventana).
 ; - Al desinstalar pregunta si borrar la configuración (No por defecto). Borra solo archivos propios, por
@@ -151,10 +151,10 @@ begin
     TareaEstabaCorriendo := OrdenALaTarea(Carpeta, 'detener') = 10;
 end;
 
-{ En una actualización silenciosa nadie abre la app después: si la tarea corría, se vuelve a iniciar. }
+{ Si la tarea corría, se vuelve a iniciar al terminar (en la actualización normal también: la persona puede no abrir la app). }
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  if (CurStep = ssPostInstall) and TareaEstabaCorriendo and WizardSilent then
+  if (CurStep = ssPostInstall) and TareaEstabaCorriendo then
     OrdenALaTarea(ExpandConstant('{app}'), 'iniciar');
 end;
 

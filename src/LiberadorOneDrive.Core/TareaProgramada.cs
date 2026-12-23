@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Security;
 using System.Security.Principal;
@@ -25,11 +25,6 @@ public static class TareaProgramada
     private const int EstadoCorriendo = 4;        // TASK_STATE_RUNNING
     private const int ArchivoNoEncontrado = unchecked((int)0x80070002);
 
-    /// <summary>
-    /// Definición de la tarea. Solo el usuario indicado, token interactivo y «LeastPrivilege» (nunca los privilegios
-    /// más altos); se inicia al iniciar sesión ese usuario; sin límite de tiempo (el valor por defecto corta a las
-    /// 72 horas), con batería, se reinicia si falla y no admite dos instancias.
-    /// </summary>
     /// <summary>«LiberadorOneDrive-&lt;SID del usuario&gt;».</summary>
     public static string NombreDeLaTarea()
     {

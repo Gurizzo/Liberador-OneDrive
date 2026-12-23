@@ -26,7 +26,7 @@ public static class MigracionDeDatos
         var settingsAnterior = Path.Combine(anterior, "settings.json");
         if (!File.Exists(settingsAnterior) || Enlaces.TieneEnlace(anterior)) return ResultadoDeCopia.NadaQueCopiar;
         var settingsNueva = Path.Combine(nueva, "settings.json");
-        if (!confirmado && !DuenoDeConfianza(anterior) && !(File.Exists(settingsNueva) && TieneLatido(nueva)))
+        if (!confirmado && !DuenoDeConfianza(anterior) && !(File.Exists(settingsNueva) && TieneLatido(nueva, anteDuda: false)))
             return ResultadoDeCopia.RequiereConfirmacion;
 
         Directory.CreateDirectory(nueva);
@@ -49,6 +49,20 @@ public static class MigracionDeDatos
         File.WriteAllText(tmp, JsonSerializer.Serialize(configuracion, SettingsStore.JsonOptions), new UTF8Encoding(false));
         File.Move(tmp, settingsNueva, overwrite: false);
         return ResultadoDeCopia.Copiada;
+    }
+
+    /// <summary>Las carpetas de origen y destino de la configuración anterior, para mostrarlas antes de copiarla (solo lectura; null si no se puede leer).</summary>
+    public static string? ResumenDeCarpetas(string anterior)
+    {
+        try
+        {
+            var c = JsonSerializer.Deserialize<Settings>(File.ReadAllText(Path.Combine(anterior, "settings.json"), Encoding.UTF8), SettingsStore.JsonOptions);
+            return c is null ? null : $"Origen de vídeos: {c.VideosSource}\nOrigen de imágenes: {c.ImagesSource}\nDestino: {c.Destination}";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
+        }
     }
 
     /// <summary>True si el dueño de la carpeta es SYSTEM o el grupo Administradores.</summary>
@@ -76,7 +90,8 @@ public static class MigracionDeDatos
         var origen = Path.Combine(anterior, "status.json");
         var destino = Path.Combine(nueva, "status.json");
         if (!File.Exists(origen)) return true;
-        if (File.Exists(destino) && TieneLatido(nueva)) return true;
+        // Si el status.json de la tarea existe pero no se puede leer ahora, no se lo pisa: se reintenta al abrir la app.
+        if (File.Exists(destino) && TieneLatido(nueva, anteDuda: true)) return true;
         try
         {
             using var fs = new FileStream(origen, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
@@ -95,14 +110,19 @@ public static class MigracionDeDatos
         }
     }
 
-    private static bool TieneLatido(string carpeta)
+    /// <summary>True si el status.json lo escribió la tarea (tiene latido). <paramref name="anteDuda"/> es lo que devuelve si no se puede leer por un error de acceso.</summary>
+    private static bool TieneLatido(string carpeta, bool anteDuda)
     {
         try
         {
             using var fs = new FileStream(Path.Combine(carpeta, "status.json"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             return JsonSerializer.Deserialize<ServiceStatus>(fs, SettingsStore.JsonOptions)?.HeartbeatUtc is not null;
         }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return anteDuda;
+        }
+        catch (JsonException)
         {
             return false;
         }

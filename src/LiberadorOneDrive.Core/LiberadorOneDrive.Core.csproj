@@ -7,4 +7,8 @@
     <RootNamespace>LiberadorOneDrive.Core</RootNamespace>
   </PropertyGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="LiberadorOneDrive.Pruebas" />
+  </ItemGroup>
+
 </Project>

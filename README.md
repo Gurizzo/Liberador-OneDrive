@@ -26,7 +26,7 @@ La app no pide permisos de administrador: la tarea que mueve los archivos corre 
 
 ### Actualizar y desinstalar
 
-- **Actualizar**: instala la versión nueva encima (o reemplaza la carpeta de la portable). La configuración queda igual. El instalador detiene la tarea antes de copiar los archivos y la app la vuelve a iniciar al abrirse. Con la portable: cierra la tarea desde la app vieja (**Desinstalar**), reemplaza la carpeta y toca **Instalar tarea** en la nueva.
+- **Actualizar**: instala la versión nueva encima (o reemplaza la carpeta de la portable). La configuración queda igual. El instalador detiene la tarea antes de copiar los archivos y la vuelve a iniciar al terminar. Con la portable: cierra la tarea desde la app vieja (**Desinstalar**), reemplaza la carpeta y toca **Instalar tarea** en la nueva.
 - **Desinstalar** (versión instalada): el desinstalador quita la tarea programada si es la de esa carpeta (la de otra copia no se toca). Si no puede, avisa y desinstala igual: la tarea se puede borrar desde el Programador de tareas de Windows.
 - Después pregunta si borrar también la configuración, con **No** por defecto. Si dices que sí, borra solo los archivos propios de la app (ver [Archivos](#archivos)) y no toca tus clips ni capturas ni nada de OneDrive. En una desinstalación silenciosa (`/SILENT`) no borra nada.
 - **Portable**: desde la app, toca **Desinstalar** (quita la tarea) y luego borra la carpeta.
@@ -37,7 +37,7 @@ Esas versiones movían los archivos con un servicio de Windows. En la 1.1.1 lo r
 
 - Copia tu configuración y tus totales a `%LOCALAPPDATA%\LiberadorOneDrive` (no se pierden ni se borran antes de tiempo).
 - Si la carpeta anterior (`C:\ProgramData\LiberadorOneDrive`) no es de SYSTEM ni de Administradores, la app te muestra las rutas y pide confirmación antes de leerla.
-- Windows pide permiso de administrador **una sola vez** para detener y quitar el servicio, la regla de «Modificar» que la 1.1.0 le puso en tus carpetas (solo esa regla exacta; no se tocan rutas con enlaces), su clave de `HKLM\SOFTWARE\LiberadorOneDrive` y su copia en `C:\Program Files\Liberador OneDrive`. Esta versión **no borra** `C:\ProgramData\LiberadorOneDrive`: la deja como estaba y, cuando quieras, la puedes borrar a mano.
+- Windows pide permiso de administrador **una sola vez** para detener y quitar el servicio, la regla de «Modificar» que la 1.1.0 le puso en tus carpetas (solo esa regla exacta; no se tocan rutas con enlaces), su clave de `HKLM\SOFTWARE\LiberadorOneDrive` y su copia en `C:\Program Files\Liberador OneDrive`. Esta versión **no borra** `C:\ProgramData\LiberadorOneDrive`: la deja como estaba y, cuando quieras, la puedes borrar a mano, igual que las carpetas `C:\ProgramData\LiberadorOneDrive.anterior-*` que dejó la 1.1.0.
 - La tarea se instala recién cuando la app comprueba que el servicio ya no existe (o está detenido y marcado para borrar), para que no muevan los dos a la vez. La app solo da por buena la limpieza si el guion termina con éxito (0) o con «quedó algo sin quitar» (2, con el detalle en el registro); cualquier otro resultado se informa como falla y no se instala la tarea.
 - Si el servicio no se pudo quitar, el guion lo vuelve a iniciar para dejarlo como estaba; si ni eso pudo, la ventana dice que quedó detenido. Si falla un permiso, la clave de `HKLM` no se borra, para poder reintentar.
 
