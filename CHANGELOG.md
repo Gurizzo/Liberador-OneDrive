@@ -1,6 +1,6 @@
 # Cambios
 
-## 1.1.1 (23/12/2026)
+## 1.1.1 (29/12/2026)
 
 > **Si usabas la 1.0.0 o la 1.1.0, actualizá y tocá «Migrar a la tarea»** en la app. Desde la 1.1.0 casi todos los archivos nuevos fallaban con «Access to the path is denied» y la app no lo mostraba.
 
@@ -15,7 +15,7 @@
 - **La app ya no pide administrador.** Los datos (configuración, estado, registro y aviso de versión) están en `%LOCALAPPDATA%\LiberadorOneDrive`, escribibles con el usuario. Ya no hay carpeta de datos «solo para administradores» ni permisos que repartir.
 - **Migración desde la 1.0.0 y la 1.1.0** (con el instalador o con el zip portable): al abrir la 1.1.1 copia tu configuración (solo si es válida) y tus totales; después, con un solo aviso de Windows, detiene y quita el servicio, la regla de «Modificar» que la 1.1.0 puso en tus carpetas (solo esa regla exacta, y no se tocan rutas con enlaces), su clave `HKLM\SOFTWARE\LiberadorOneDrive` y su copia en Archivos de programa. **No borra** `C:\ProgramData\LiberadorOneDrive`: queda como estaba y se puede borrar a mano. Antes de crear la tarea la app comprueba que el servicio ya no existe (o está detenido y marcado para borrar). Solo acepta los resultados 0 (todo) y 2 (quedó algo, con el detalle en el registro); otro código se informa como falla. Si no se pudo quitar el servicio se lo vuelve a iniciar (o se dice que quedó detenido) y no se instala la tarea; si falla un permiso, la clave de `HKLM` se conserva para reintentar. Lo quita un PowerShell elevado con un guion en la línea de comandos que fija `PSModulePath` a los módulos de Windows, usa `sc.exe` y `cmd.exe` por ruta completa y no ejecuta archivos que pueda cambiar un programa sin privilegios. Si la carpeta anterior no es de SYSTEM ni de Administradores, la app pide confirmación mostrando las rutas.
 - **Ventana:** el estado, «Ejecutar ahora», «Instalar tarea» (o «Migrar a la tarea») y «Desinstalar» hablan de la tarea. «Ejecutar ahora» inicia la tarea si estaba detenida. Si la tarea apunta a otra copia de la app, ofrece «Reinstalar aquí».
-- **Instalador:** mismo `AppId` y mismos nombres de archivos del Release. Al actualizar detiene la tarea (en `PrepareToInstall`, esperando a que el proceso termine) antes de copiar archivos y, en una actualización silenciosa, la vuelve a iniciar si estaba corriendo; quita `{app}\servicio` de la 1.1.0; al desinstalar quita la tarea. Ya no instala ni actualiza servicios.
+- **Instalador:** mismo `AppId` y mismos nombres de archivos del Release. Al actualizar detiene la tarea (en `PrepareToInstall`, esperando a que el proceso termine) antes de copiar archivos y, si estaba corriendo, la vuelve a iniciar al terminar (con el asistente o en silencio); quita `{app}\servicio` de la 1.1.0; al desinstalar quita la tarea. Ya no instala ni actualiza servicios.
 - **Aviso de versión nueva:** sin cambios. El instalador y el zip se siguen llamando `LiberadorOneDrive-vX.Y.Z-setup.exe` y `LiberadorOneDrive-vX.Y.Z-win-x64.zip`.
 
 ### Más cambios de esta versión

@@ -26,7 +26,7 @@ La app no pide permisos de administrador: la tarea que mueve los archivos corre 
 
 ### Actualizar y desinstalar
 
-- **Actualizar**: instala la versión nueva encima (o reemplaza la carpeta de la portable). La configuración queda igual. El instalador detiene la tarea antes de copiar los archivos y la vuelve a iniciar al terminar. Con la portable: cierra la tarea desde la app vieja (**Desinstalar**), reemplaza la carpeta y toca **Instalar tarea** en la nueva.
+- **Actualizar**: instala la versión nueva encima (o reemplaza la carpeta de la portable). La configuración queda igual. El instalador detiene la tarea antes de copiar los archivos y, si estaba corriendo, la vuelve a iniciar al terminar (con el asistente o en silencio). Con la portable: cierra la tarea desde la app vieja (**Desinstalar**), reemplaza la carpeta y toca **Instalar tarea** en la nueva.
 - **Desinstalar** (versión instalada): el desinstalador quita la tarea programada si es la de esa carpeta (la de otra copia no se toca). Si no puede, avisa y desinstala igual: la tarea se puede borrar desde el Programador de tareas de Windows.
 - Después pregunta si borrar también la configuración, con **No** por defecto. Si dices que sí, borra solo los archivos propios de la app (ver [Archivos](#archivos)) y no toca tus clips ni capturas ni nada de OneDrive. En una desinstalación silenciosa (`/SILENT`) no borra nada.
 - **Portable**: desde la app, toca **Desinstalar** (quita la tarea) y luego borra la carpeta.
@@ -138,7 +138,7 @@ Si abres la app con otra cuenta de administrador (por ejemplo, aceptando el avis
 - Pedido de «Ejecutar ahora»: `%LOCALAPPDATA%\LiberadorOneDrive\run-now.flag`
 - Marcador de instalación: `instalado.txt` junto a `LiberadorOneDrive.exe` (lo deja el instalador; la portable no lo tiene). Solo sirve para que el aviso de versión nueva ofrezca el instalador.
 - Aviso de versión nueva: `%LOCALAPPDATA%\LiberadorOneDrive\actualizaciones.json` (la fecha de la última consulta y la versión a la que se le dijo «Ahora no»). En modo demo va dentro de la carpeta de la demo.
-- La tarea se llama `LiberadorOneDrive` en el Programador de tareas de Windows.
+- La tarea se llama `LiberadorOneDrive-<SID de tu usuario>` en el Programador de tareas de Windows.
 
 ## Estructura
 
