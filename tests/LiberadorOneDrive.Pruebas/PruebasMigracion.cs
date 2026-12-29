@@ -408,6 +408,46 @@ public class PruebasMigracion
     }
 
     [TestMethod]
+    public void SinElevarSeQuitaLaReglaExactaYNoSeTocanEnlacesNiOtrasReglas()
+    {
+        using var c = new CarpetaDePrueba();
+        var clave = @"Software\LiberadorPrueba-" + Guid.NewGuid().ToString("N");
+        var propia = Directory.CreateDirectory(Path.Combine(c.Raiz, "propia")).FullName;
+        var otra = Directory.CreateDirectory(Path.Combine(c.Raiz, "otra")).FullName;
+        var real = Directory.CreateDirectory(Path.Combine(c.Raiz, "real")).FullName;
+        var enlace = Path.Combine(c.Raiz, "enlace");
+        PruebasSeguridad.CrearJunction(enlace, real);
+        DarPermiso(propia, System.Security.AccessControl.FileSystemRights.Modify);
+        DarPermiso(otra, System.Security.AccessControl.FileSystemRights.ReadAndExecute);
+        DarPermiso(real, System.Security.AccessControl.FileSystemRights.Modify);
+        using (ClaveDePrueba(clave, propia, otra, enlace)) { }
+        try
+        {
+            ServicioAnterior.QuitarPermisosSinElevar(Microsoft.Win32.Registry.CurrentUser, clave, soloSiNoEsAdmin: false);
+
+            Assert.IsFalse(AclTexto(propia).Contains(SidDelServicio), "la regla exacta se quita sin elevar");
+            Assert.IsTrue(AclTexto(otra).Contains(SidDelServicio), "otra regla de la misma cuenta no se toca");
+            Assert.IsTrue(AclTexto(real).Contains(SidDelServicio), "lo que hay detrás de un junction no se toca");
+            Assert.IsNotNull(Microsoft.Win32.Registry.CurrentUser.OpenSubKey(clave), "la clave la borra el guion elevado, no esto");
+        }
+        finally
+        {
+            Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(clave, throwOnMissingSubKey: false);
+        }
+    }
+
+    [TestMethod]
+    public void ElGuionAbreLaCarpetaSinSeguirEnlacesAntesDeCambiarPermisos()
+    {
+        var guion = ServicioAnterior.Guion("LiberadorOneDrive", "HKLM:", AppPaths.ClaveRegistroAnterior, AppPaths.CarpetaProgramasAnterior);
+        var abrir = guion.IndexOf("$h = AbrirSinSeguirEnlaces $c", StringComparison.Ordinal);
+        Assert.IsTrue(abrir > 0);
+        Assert.IsTrue(abrir < guion.IndexOf("if (ConEnlaceArriba $c)", abrir, StringComparison.Ordinal), "primero se abre la carpeta y después se comprueba");
+        Assert.IsTrue(abrir < guion.IndexOf("$d.SetAccessControl($acl)", StringComparison.Ordinal));
+        StringAssert.Contains(guion, "0x02200000"); // BACKUP_SEMANTICS | OPEN_REPARSE_POINT
+    }
+
+    [TestMethod]
     public void UnModuloPlantadoEnElPSModulePathDelUsuarioNoReemplazaLosComandosDelGuion()
     {
         using var c = new CarpetaDePrueba();

@@ -441,7 +441,11 @@ public partial class MainWindow : Window
             if (anterior)
             {
                 // Primero se quita el servicio y recién después se instala la tarea: no tienen que mover los dos a la vez.
-                var codigo = await Task.Run(ServicioAnterior.Quitar);
+                var codigo = await Task.Run(() =>
+                {
+                    ServicioAnterior.QuitarPermisosSinElevar(Microsoft.Win32.Registry.LocalMachine, AppPaths.ClaveRegistroAnterior);
+                    return ServicioAnterior.Quitar();
+                });
                 var restos = ServicioAnterior.Restos();
                 Log.Info($"Migración: el guion terminó con código {codigo}. Queda: {(restos.Count == 0 ? "nada" : string.Join("; ", restos))}.");
                 switch (codigo)

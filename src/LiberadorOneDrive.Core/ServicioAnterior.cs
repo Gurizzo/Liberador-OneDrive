@@ -115,6 +115,13 @@ public static class ServicioAnterior
           try { & $bloque } catch { $script:fallos++; Write-Output ("No se pudo " + $que + ": " + $_.Exception.Message) }
         }
         # OneDrive marca su carpeta raíz como punto de reanálisis, pero no es un enlace: LinkType queda vacío. Un junction o un enlace simbólico sí lo traen.
+        Add-Type -Namespace Liberador -Name Archivos -MemberDefinition '[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)] public static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string nombre, uint acceso, uint compartir, System.IntPtr seguridad, uint creacion, uint banderas, System.IntPtr plantilla);'
+        # Abre la carpeta sin seguir enlaces y sin permitir que la renombren o reemplacen mientras se cambian sus permisos.
+        function AbrirSinSeguirEnlaces([string]$ruta) {
+          $h = [Liberador.Archivos]::CreateFile($ruta, 0x80, 3, [IntPtr]::Zero, 3, 0x02200000, [IntPtr]::Zero)
+          if ($h.IsInvalid) { throw 'no se pudo abrir la carpeta' }
+          return $h
+        }
         function EsEnlace([string]$ruta) {
           [bool](Get-Item -LiteralPath $ruta -Force).LinkType
         }
@@ -150,8 +157,10 @@ public static class ServicioAnterior
         if ($p -and $p.CarpetasConPermiso -and ($p.CuentaConPermiso -match '^S-1-5-(80|21)-[0-9-]+$')) {
           $sid = New-Object Security.Principal.SecurityIdentifier $p.CuentaConPermiso
           foreach ($c in $p.CarpetasConPermiso) {
+            $h = $null
             try {
               if (-not (Test-Path -LiteralPath $c -PathType Container)) { continue }
+              $h = AbrirSinSeguirEnlaces $c
               if (ConEnlaceArriba $c) { throw 'es un enlace o está dentro de uno' }
               $d = Get-Item -LiteralPath $c -Force
               $acl = $d.GetAccessControl([Security.AccessControl.AccessControlSections]::Access)
@@ -163,6 +172,7 @@ public static class ServicioAnterior
               foreach ($r in $reglas) { [void]$acl.RemoveAccessRuleSpecific($r) }
               $d.SetAccessControl($acl)
             } catch { $fallos++; $fallosDePermisos++; Write-Output ('No se pudo quitar el permiso en ' + $c + ': ' + $_.Exception.Message) }
+            finally { if ($h) { $h.Dispose() } }
           }
         }
         Intentar { QuitarCarpeta '{{carpetaProgramas}}\servicio' } 'borrar la copia del servicio'
@@ -170,6 +180,45 @@ public static class ServicioAnterior
         if ($fallosDePermisos -eq 0) { Intentar { if (Test-Path -Path $k) { Remove-Item -Path $k -Recurse -Force } } 'borrar la clave del registro' }
         if ($fallos -gt 0) { exit 2 } else { exit 0 }
         """;
+
+    /// <summary>
+    /// Quita la regla de «Modificar» del servicio con los permisos del propio usuario (dueño de sus carpetas), sin
+    /// elevar: así el guion elevado solo toca lo que el usuario no pudo. No hace nada si el proceso es de administrador
+    /// (<paramref name="soloSiNoEsAdmin"/>) ni en carpetas que sean enlaces o estén dentro de uno. Los errores se ignoran:
+    /// lo que quede lo reintenta el guion.
+    /// </summary>
+    public static void QuitarPermisosSinElevar(RegistryKey raiz, string clave, bool soloSiNoEsAdmin = true)
+    {
+        try
+        {
+            if (soloSiNoEsAdmin && new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator)) return;
+            using var k = raiz.OpenSubKey(clave);
+            if (k?.GetValue("CarpetasConPermiso") is not string[] carpetas || k.GetValue("CuentaConPermiso") is not string cuenta) return;
+            if (!System.Text.RegularExpressions.Regex.IsMatch(cuenta, @"^S-1-5-(80|21)-[0-9-]+$")) return;
+            var sid = new SecurityIdentifier(cuenta);
+            foreach (var carpeta in carpetas)
+            {
+                try
+                {
+                    if (!Directory.Exists(carpeta) || Enlaces.TieneEnlace(carpeta)) continue;
+                    var info = new DirectoryInfo(carpeta);
+                    var acl = info.GetAccessControl(AccessControlSections.Access);
+                    var reglas = acl.GetAccessRules(true, false, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>().Where(r => EsLaRegla(r, sid)).ToList();
+                    if (reglas.Count == 0) continue;
+                    foreach (var r in reglas) acl.RemoveAccessRuleSpecific(r);
+                    info.SetAccessControl(acl);
+                }
+                catch (Exception ex)
+                {
+                    Log.Info($"No se quitó sin elevar el permiso en una carpeta (lo intenta el guion): {ex.Message}");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Info("No se pudieron quitar permisos sin elevar: " + ex.Message);
+        }
+    }
 
     /// <summary>Corre el guion con permisos de administrador (Windows pregunta). Devuelve su código de salida.</summary>
     public static int Quitar()
