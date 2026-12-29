@@ -31,11 +31,10 @@ if (-not $Iscc) {
     if (-not $Iscc) { throw 'No se encontró Inno Setup 6 (ISCC.exe). Instalalo con: winget install JRSoftware.InnoSetup' }
 }
 
-# 1. Publicación autocontenida, un .exe por programa (como el zip de la v1.0.0).
+# 1. Publicación autocontenida, un solo .exe.
 if (Test-Path $carpetaApp) { Remove-Item $carpetaApp -Recurse -Force }
 & (Join-Path $raiz 'publish.ps1') -SelfContained -UnArchivo -Output $carpetaApp
 if (-not (Test-Path (Join-Path $carpetaApp 'LiberadorOneDrive.exe'))) { throw 'Falta LiberadorOneDrive.exe en la publicación.' }
-if (-not (Test-Path (Join-Path $carpetaApp 'servicio\LiberadorOneDrive.Service.exe'))) { throw 'Falta el servicio en la publicación.' }
 
 # 2. Zip portable: carpeta LiberadorOneDrive\ adentro, sin el marcador del instalador.
 $zip = Join-Path $salida "LiberadorOneDrive-$etiqueta-win-x64.zip"

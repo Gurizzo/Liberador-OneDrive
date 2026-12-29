@@ -26,10 +26,7 @@ $frames = Join-Path $env:TEMP 'liberador-demo-frames'
 if (Test-Path $frames) { Remove-Item $frames -Recurse -Force }
 New-Item -ItemType Directory $frames | Out-Null
 
-# La app pide administrador por su manifiesto; para grabar la demo no hace falta.
-$env:__COMPAT_LAYER = 'RunAsInvoker'
 $proc = Start-Process (Resolve-Path $Exe) -ArgumentList "--demo `"$DemoDir`"" -PassThru
-Remove-Item Env:\__COMPAT_LAYER
 
 $h = [IntPtr]::Zero
 for ($t = 0; $t -lt 100 -and $h -eq [IntPtr]::Zero; $t++) { Start-Sleep -Milliseconds 200; $proc.Refresh(); $h = $proc.MainWindowHandle }
@@ -124,7 +121,7 @@ try {
     Click-El '1 hora' 1.0
     Scroll-Left 0
     Click-El 'Guardar configuración' 1.2
-    Click-El 'Instalar servicio' 2.5
+    Click-El 'Instalar tarea' 2.5
     Click-El 'Ejecutar ahora' 1.0
     Click-El 'Analizar carpetas' 3.5
 }

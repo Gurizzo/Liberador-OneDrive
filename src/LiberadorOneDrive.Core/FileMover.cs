@@ -7,12 +7,15 @@ public sealed class MoveResult
     public int Pending { get; set; }
     public int Skipped { get; set; }
     public int Errors { get; set; }
+    /// <summary>De los errores, los que fueron «acceso denegado» (hay que mirar los permisos del archivo).</summary>
+    public int SinPermiso { get; set; }
     /// <summary>Archivos que siguen solo en la nube (OneDrive aún no los ha descargado).</summary>
     public int WaitingDownload { get; set; }
 
     public override string ToString() =>
         $"{Moved} movidos ({PathUtil.FormatBytes(Bytes)}), {WaitingDownload} esperando descarga de OneDrive, " +
-        $"{Pending} pendientes por antigüedad, {Skipped} omitidos, {Errors} errores";
+        $"{Pending} pendientes por antigüedad, {Skipped} omitidos, {Errors} errores" +
+        (SinPermiso > 0 ? $" ({SinPermiso} sin permiso)" : "");
 }
 
 public sealed record SourceScan(string Label, string Path, bool Exists, int Files, long Bytes, int CloudOnly);
@@ -123,8 +126,8 @@ public static class FileMover
             return;
         }
 
-        // El servicio puede correr como SYSTEM: no sigue enlaces simbólicos ni junctions y nunca toca
-        // carpetas del sistema, aunque alguien haya cambiado la configuración o las carpetas.
+        // No sigue enlaces simbólicos ni junctions y nunca toca carpetas del sistema, aunque alguien haya
+        // cambiado la configuración o las carpetas.
         if (!RutaSegura(source, label) || !RutaSegura(destRoot, label))
         {
             result.Errors++;
@@ -229,6 +232,7 @@ public static class FileMover
             catch (Exception ex)
             {
                 result.Errors++;
+                if (ex is UnauthorizedAccessException) result.SinPermiso++;
                 Log.Error($"No se pudo mover {file.FullName}: {ex.Message}");
             }
         }
@@ -258,22 +262,35 @@ public static class FileMover
         return true;
     }
 
-    private static void MoveOne(FileInfo file, string target, bool overwrite)
+    /// <summary>Comparación por unidad (alcanza para rutas «X:\...», que es lo único que se acepta).</summary>
+    internal static bool MismoVolumen(string a, string b) =>
+        string.Equals(Path.GetPathRoot(a), Path.GetPathRoot(b), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Solo para pruebas: se llama justo antes de borrar el original, para simular que desaparece.</summary>
+    internal static Action<string>? AntesDeBorrarElOriginal;
+
+    internal static void MoveOne(FileInfo file, string target, bool overwrite)
     {
-        try
+        // Entre volúmenes, File.Move copia directo al nombre final: si el proceso se corta (la tarea puede
+        // terminarla Windows) queda un archivo incompleto con ese nombre. Por eso ahí se copia siempre por .partial.
+        if (MismoVolumen(file.FullName, target))
         {
-            // Mismo volumen: es un simple renombrado (instantáneo). OneDrive descarga
-            // primero el contenido si el archivo estaba solo en la nube.
-            File.Move(file.FullName, target, overwrite);
-            return;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            if (File.Exists(target) && !overwrite) throw; // conflicto real, no reintentar
-            Log.Warn($"Movimiento directo fallido para {file.Name} ({ex.Message}); se intenta copiar y borrar.");
+            try
+            {
+                // Mismo volumen: es un simple renombrado (instantáneo). OneDrive descarga
+                // primero el contenido si el archivo estaba solo en la nube.
+                File.Move(file.FullName, target, overwrite);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (File.Exists(target) && !overwrite) throw; // conflicto real, no reintentar
+                Log.Warn($"Movimiento directo fallido para {file.Name} ({ex.Message}); se intenta copiar y borrar.");
+            }
         }
 
-        // Alternativa: copiar (fuerza la descarga), verificar y borrar el original.
+        // Copiar (fuerza la descarga), verificar y borrar el original. Un .partial viejo de un ciclo cortado se pisa
+        // (overwrite) y los .partial se ignoran como origen, así que no molesta al ciclo siguiente.
         var partial = target + ".partial";
         try
         {
@@ -289,15 +306,26 @@ public static class FileMover
             throw;
         }
 
+        // El atributo «solo lectura» se copia con el archivo y impide borrarlo: se saca del original para borrarlo
+        // y, si el borrado falla igual, se restaura y se deshace la copia (sin perder nunca el original).
+        var atributos = file.Attributes;
         try
         {
+            AntesDeBorrarElOriginal?.Invoke(file.FullName);
+            if ((atributos & FileAttributes.ReadOnly) != 0) File.SetAttributes(file.FullName, atributos & ~FileAttributes.ReadOnly);
             File.Delete(file.FullName);
         }
         catch
         {
-            // Si no se puede borrar el original, se deshace la copia para no duplicar archivos.
-            TryDelete(target);
-            throw;
+            // La copia se deshace solo si se confirma que el original sigue ahí. Si ya no existe (o hay duda), la copia
+            // es la única que queda: se conserva.
+            if (File.Exists(file.FullName))
+            {
+                try { File.SetAttributes(file.FullName, atributos); } catch { /* ignorado */ }
+                TryDelete(target);
+                throw;
+            }
+            Log.Warn($"El original de {file.Name} ya no estaba al borrarlo; se conserva la copia en el destino.");
         }
     }
 
@@ -412,6 +440,12 @@ public static class FileMover
 
     private static void TryDelete(string path)
     {
-        try { if (File.Exists(path)) File.Delete(path); } catch { /* ignorado */ }
+        try
+        {
+            if (!File.Exists(path)) return;
+            File.SetAttributes(path, File.GetAttributes(path) & ~FileAttributes.ReadOnly);
+            File.Delete(path);
+        }
+        catch { /* ignorado */ }
     }
 }

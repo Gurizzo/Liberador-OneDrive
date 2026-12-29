@@ -4,8 +4,8 @@
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
     <security>
       <requestedPrivileges xmlns="urn:schemas-microsoft-com:asm.v3">
-        <!-- Instalar y controlar un servicio de Windows requiere permisos de administrador. -->
-        <requestedExecutionLevel level="requireAdministrator" uiAccess="false" />
+        <!-- Sin administrador: la tarea programada es del usuario. Solo quitar el servicio de la 1.0.0/1.1.0 pide permiso. -->
+        <requestedExecutionLevel level="asInvoker" uiAccess="false" />
       </requestedPrivileges>
     </security>
   </trustInfo>

@@ -1,13 +1,11 @@
 using System.Diagnostics;
-using System.Security.AccessControl;
-using System.Security.Principal;
 using LiberadorOneDrive.Core;
 
 namespace LiberadorOneDrive.Pruebas;
 
 /// <summary>
-/// Defensas del servicio (que puede correr como SYSTEM): carpetas del sistema, enlaces, permisos de la
-/// carpeta de datos, copia protegida del servicio y borrado de la configuración.
+/// Defensas de lo que mueve archivos: carpetas del sistema y enlaces, y que se muevan bien los archivos con
+/// permisos protegidos (como los clips de Xbox) con el usuario común.
 /// </summary>
 [TestClass]
 public class PruebasSeguridad
@@ -105,118 +103,6 @@ public class PruebasSeguridad
         Assert.AreEqual(1, resultado.Moved, "solo se mueve el clip propio");
         Assert.IsTrue(File.Exists(Path.Combine(ajena, "ajeno.mp4")), "lo que está detrás del enlace no se toca");
         Assert.IsTrue(File.Exists(Path.Combine(s.VideosDestination, "propio.mp4")));
-    }
-
-    // ───────── Permisos de la carpeta de datos ─────────
-
-    [TestMethod]
-    public void ElPermisoDeLaVersionAnteriorSeDetecta()
-    {
-        // Lo que dejaba la v1.0.0: «Modificar» para usuarios autenticados.
-        var vieja = new DirectorySecurity();
-        vieja.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null),
-            FileSystemRights.Modify, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
-            PropagationFlags.None, AccessControlType.Allow));
-        Assert.IsTrue(PermisosDeDatos.OtrosPuedenEscribir(vieja, null));
-    }
-
-    // ───────── Copia protegida del servicio ─────────
-
-    [TestMethod]
-    public void CopiaElServicioYVerificaElContenido()
-    {
-        using var carpeta = new CarpetaDePrueba();
-        var origen = Directory.CreateDirectory(Path.Combine(carpeta.Raiz, "app", "servicio")).FullName;
-        File.WriteAllText(Path.Combine(origen, AppPaths.ServiceExeName), "binario v1");
-        File.WriteAllText(Path.Combine(origen, "nativa.dll"), "dll");
-        var destino = Path.Combine(carpeta.Raiz, "Archivos de programa", "Liberador OneDrive", "servicio");
-
-        Assert.AreEqual(2, CopiaDelServicio.Copiar(origen, destino));
-        Assert.IsTrue(CopiaDelServicio.MismoContenido(Path.Combine(origen, AppPaths.ServiceExeName), Path.Combine(destino, AppPaths.ServiceExeName)));
-
-        File.WriteAllText(Path.Combine(origen, AppPaths.ServiceExeName), "binario v2"); // actualizar
-        CopiaDelServicio.Copiar(origen, destino);
-        Assert.AreEqual("binario v2", File.ReadAllText(Path.Combine(destino, AppPaths.ServiceExeName)));
-
-        CopiaDelServicio.Borrar(destino);
-        Assert.IsFalse(Directory.Exists(destino));
-        Assert.IsFalse(Directory.Exists(Path.GetDirectoryName(destino)), "la carpeta de arriba vacía también se quita");
-    }
-
-    [TestMethod]
-    public void NoCopiaElServicioAUnJunction()
-    {
-        using var carpeta = new CarpetaDePrueba();
-        var origen = Directory.CreateDirectory(Path.Combine(carpeta.Raiz, "servicio")).FullName;
-        File.WriteAllText(Path.Combine(origen, AppPaths.ServiceExeName), "binario");
-        var otra = Directory.CreateDirectory(Path.Combine(carpeta.Raiz, "otra")).FullName;
-        var destino = Path.Combine(carpeta.Raiz, "destino");
-        CrearJunction(destino, otra);
-
-        Assert.ThrowsExactly<IOException>(() => CopiaDelServicio.Copiar(origen, destino));
-        Assert.AreEqual(0, Directory.EnumerateFileSystemEntries(otra).Count());
-    }
-
-    [TestMethod]
-    public void SoloEsDeEstaCopiaConLaRutaProtegidaYElOrigenAnotado()
-    {
-        const string protegido = @"C:\Program Files\Liberador OneDrive\servicio\LiberadorOneDrive.Service.exe";
-        const string app = @"C:\Users\Ejemplo\AppData\Local\Programs\Liberador OneDrive";
-        Assert.IsTrue(ServicioRegistrado.EsDeEstaCopia("\"" + protegido + "\"", app + "\\", protegido, app));
-        Assert.IsFalse(ServicioRegistrado.EsDeEstaCopia("\"" + protegido + "\"", @"D:\Portable\LiberadorOneDrive", protegido, app),
-            "instalado desde otra copia");
-        Assert.IsFalse(ServicioRegistrado.EsDeEstaCopia("\"" + protegido + "\"", null, protegido, app), "sin origen anotado");
-        Assert.IsFalse(ServicioRegistrado.EsDeEstaCopia("\"" + app + "\\servicio\\LiberadorOneDrive.Service.exe\"", app, protegido, app),
-            "un servicio de la v1.0.0 (sin copia protegida) no cuenta");
-    }
-
-    // ───────── Borrar la configuración ─────────
-
-    [TestMethod]
-    public void BorraSoloLosArchivosPropios()
-    {
-        using var carpeta = new CarpetaDePrueba();
-        var datos = Directory.CreateDirectory(Path.Combine(carpeta.Raiz, "datos")).FullName;
-        var logs = Directory.CreateDirectory(Path.Combine(datos, "logs")).FullName;
-        foreach (var nombre in ConfiguracionPropia.Archivos) File.WriteAllText(Path.Combine(datos, nombre), "x");
-        foreach (var nombre in ConfiguracionPropia.ArchivosDeRegistro) File.WriteAllText(Path.Combine(logs, nombre), "x");
-        File.WriteAllText(Path.Combine(datos, "ajeno.txt"), "no tocar");
-
-        Assert.IsTrue(ConfiguracionPropia.Borrar(datos));
-        Assert.IsFalse(ConfiguracionPropia.Archivos.Any(n => File.Exists(Path.Combine(datos, n))));
-        Assert.IsFalse(ConfiguracionPropia.ArchivosDeRegistro.Any(n => File.Exists(Path.Combine(logs, n))));
-        Assert.IsFalse(Directory.Exists(Path.Combine(datos, "logs")), "logs vacía se quita");
-        Assert.IsTrue(File.Exists(Path.Combine(datos, "ajeno.txt")), "lo ajeno queda (y la carpeta también)");
-    }
-
-    [TestMethod]
-    public void SinSettingsNoBorraNada()
-    {
-        using var carpeta = new CarpetaDePrueba();
-        File.WriteAllText(Path.Combine(carpeta.Raiz, "status.json"), "x");
-        Assert.IsFalse(ConfiguracionPropia.Borrar(carpeta.Raiz));
-        Assert.IsTrue(File.Exists(Path.Combine(carpeta.Raiz, "status.json")));
-    }
-
-    [TestMethod]
-    public void NoBorraAtravesDeUnJunction()
-    {
-        using var carpeta = new CarpetaDePrueba();
-        var datos = Directory.CreateDirectory(Path.Combine(carpeta.Raiz, "datos")).FullName;
-        File.WriteAllText(Path.Combine(datos, "settings.json"), "x");
-        var ajena = Directory.CreateDirectory(Path.Combine(carpeta.Raiz, "ajena")).FullName;
-        File.WriteAllText(Path.Combine(ajena, "actividad.log"), "no tocar");
-        CrearJunction(Path.Combine(datos, "logs"), ajena);
-
-        Assert.IsTrue(ConfiguracionPropia.Borrar(datos));
-        Assert.IsTrue(File.Exists(Path.Combine(ajena, "actividad.log")), "el archivo detrás del enlace queda");
-
-        var enlace = Path.Combine(carpeta.Raiz, "datos-enlace");
-        Directory.CreateDirectory(Path.Combine(ajena, "x"));
-        File.WriteAllText(Path.Combine(ajena, "settings.json"), "no tocar");
-        CrearJunction(enlace, ajena);
-        Assert.IsFalse(ConfiguracionPropia.Borrar(enlace), "si la carpeta de datos es un enlace, no se toca");
-        Assert.IsTrue(File.Exists(Path.Combine(ajena, "settings.json")));
     }
 
     // ───────── Ayudantes ─────────

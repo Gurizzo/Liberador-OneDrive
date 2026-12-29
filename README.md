@@ -1,6 +1,6 @@
 # Liberador OneDrive (Xbox)
 
-Una app de escritorio (WPF, .NET 10) y un **servicio de Windows** que mueven periódicamente los clips y capturas de Xbox fuera de OneDrive a una carpeta local. Así OneDrive no se llena y puedes seguir guardando desde la Xbox.
+Una app de escritorio (WPF, .NET 10) y una **tarea programada de Windows** que mueven periódicamente los clips y capturas de Xbox fuera de OneDrive a una carpeta local. Así OneDrive no se llena y puedes seguir guardando desde la Xbox.
 
 ![Demostración](docs/demo.gif)
 
@@ -22,14 +22,26 @@ En [Releases](../../releases) hay dos formas de bajarla. Las dos incluyen el run
 
 > **Aviso de Windows SmartScreen:** los archivos no están firmados digitalmente (un certificado cuesta dinero), así que la primera vez Windows puede mostrar «Windows protegió su PC». Toca **Más información** y luego **Ejecutar de todas formas**. Si prefieres comprobar el archivo, compara su SHA-256 con el que figura en las notas del Release (`Get-FileHash <archivo>`).
 
-La app pide permiso de administrador al abrirse porque instala y controla un servicio de Windows; el instalador no.
+La app no pide permisos de administrador: la tarea que mueve los archivos corre con tu usuario. Solo si vienes de la 1.0.0 o la 1.1.0 (que usaban un servicio de Windows), Windows pide permiso una vez para quitar ese servicio (ver [Migrar desde la 1.0.0 o la 1.1.0](#migrar-desde-la-100-o-la-110)).
 
 ### Actualizar y desinstalar
 
-- **Actualizar**: instala la versión nueva encima (o reemplaza la carpeta de la portable). La configuración queda igual. Si el servicio se instaló desde la carpeta instalada y cambió, el instalador copia la versión nueva del servicio (Windows pide permiso de administrador). Con la portable: desinstala el servicio desde la app vieja y vuelve a instalarlo desde la nueva.
-- **Desinstalar** (versión instalada): si el servicio de Windows se instaló desde esa carpeta, el desinstalador lo detiene y lo quita antes de empezar, y para eso Windows pide permiso de administrador. Si no se puede, **no desinstala nada** y explica cómo quitarlo a mano (`sc.exe stop LiberadorOneDrive` y `sc.exe delete LiberadorOneDrive` en una terminal de administrador, y borrar `C:\Program Files\Liberador OneDrive`). Un servicio instalado desde otra copia de la app no se toca.
-- Después pregunta si borrar también la configuración, con **No** por defecto. Si dices que sí, borra solo los archivos propios de la app (ver [Archivos](#archivos)) y nunca tus clips ni capturas ni nada de OneDrive. En una desinstalación silenciosa (`/SILENT`) no borra nada.
-- **Portable**: desde la app, desinstala el servicio y luego borra la carpeta.
+- **Actualizar**: instala la versión nueva encima (o reemplaza la carpeta de la portable). La configuración queda igual. El instalador detiene la tarea antes de copiar los archivos y, si estaba corriendo, la vuelve a iniciar al terminar (con el asistente o en silencio). Con la portable: cierra la tarea desde la app vieja (**Desinstalar**), reemplaza la carpeta y toca **Instalar tarea** en la nueva.
+- **Desinstalar** (versión instalada): el desinstalador quita la tarea programada si es la de esa carpeta (la de otra copia no se toca). Si no puede, avisa y desinstala igual: la tarea se puede borrar desde el Programador de tareas de Windows.
+- Después pregunta si borrar también la configuración, con **No** por defecto. Si dices que sí, borra solo los archivos propios de la app (ver [Archivos](#archivos)) y no toca tus clips ni capturas ni nada de OneDrive. En una desinstalación silenciosa (`/SILENT`) no borra nada.
+- **Portable**: desde la app, toca **Desinstalar** (quita la tarea) y luego borra la carpeta.
+
+### Migrar desde la 1.0.0 o la 1.1.0
+
+Esas versiones movían los archivos con un servicio de Windows. En la 1.1.1 lo reemplaza una tarea programada, porque la cuenta del servicio no podía tocar los clips que Xbox deja con permisos propios (fallaban con «Access to the path is denied»). Al abrir la 1.1.1 la ventana lo detecta y ofrece **Migrar a la tarea**:
+
+- Copia tu configuración y tus totales a `%LOCALAPPDATA%\LiberadorOneDrive` (no se pierden ni se borran antes de tiempo).
+- Si la carpeta anterior (`C:\ProgramData\LiberadorOneDrive`) no es de SYSTEM ni de Administradores, la app te muestra las rutas y pide confirmación antes de leerla.
+- Windows pide permiso de administrador **una sola vez** para detener y quitar el servicio, su copia en Archivos de programa (`C:\Program Files\Liberador OneDrive`) y su clave del registro (`HKLM\SOFTWARE\LiberadorOneDrive`). Después, ya sin ese permiso, la app quita la regla de «Modificar» que la 1.1.0 puso en tus carpetas (solo esa regla; no toca carpetas que sean enlaces). Esta versión **no borra** `C:\ProgramData\LiberadorOneDrive`: la deja como estaba y, cuando quieras, la puedes borrar a mano, igual que las carpetas `C:\ProgramData\LiberadorOneDrive.anterior-*` que dejó la 1.1.0.
+- La tarea se instala recién cuando la app comprueba que el servicio ya no existe (o está detenido y marcado para borrar), para que no muevan los dos a la vez. La app solo da por buena la limpieza si el guion termina con éxito (0) o con «quedó algo sin quitar» (2, con el detalle en el registro); cualquier otro resultado se informa como falla y no se instala la tarea.
+- Si el servicio no se pudo quitar, el guion lo vuelve a iniciar para dejarlo como estaba; si ni eso pudo, la ventana dice que quedó detenido. Si no se puede quitar un permiso, la app lo avisa, guarda la lista de carpetas y lo vuelve a intentar al abrirse. Si cancelas el aviso de Windows, no se cambia ningún permiso.
+
+Si prefieres hacerlo a mano, en «Terminal (Administrador)»: `sc.exe stop LiberadorOneDrive` y `sc.exe delete LiberadorOneDrive`.
 
 ### Probarlo sin tocar nada (modo demo)
 
@@ -37,7 +49,7 @@ La app pide permiso de administrador al abrirse porque instala y controla un ser
 .\LiberadorOneDrive.exe --demo
 ```
 
-Crea carpetas de ejemplo en `%TEMP%\LiberadorOneDrive-demo` con clips y capturas ficticios, y simula el servicio. No instala nada, no toca OneDrive y no usa la configuración real.
+Crea carpetas de ejemplo en `%TEMP%\LiberadorOneDrive-demo` con clips y capturas ficticios, y simula la tarea. No instala nada, no toca OneDrive y no usa la configuración real. Si indicas otra carpeta con `--demo <carpeta>`, tiene que estar vacía o ser de una demo anterior; si tiene otros archivos, la app avisa y no toca nada. En cada arranque borra lo que haya en sus subcarpetas `OneDrive`, `datos` y `Xbox multimedia`, aunque lo hayas guardado tú. El resto no lo toca.
 
 ## Compilar
 
@@ -54,8 +66,7 @@ dotnet test LiberadorOneDrive.sln -c Release
 El resultado queda así:
 
 ```
-dist\LiberadorOneDrive.exe                     <- la aplicación: ábrela con doble clic
-dist\servicio\LiberadorOneDrive.Service.exe    <- el servicio: lo instala la app, no hace falta abrirlo
+dist\LiberadorOneDrive.exe     <- la aplicación: ábrela con doble clic (la tarea programada corre este mismo .exe con «--tarea»)
 ```
 
 Usa `.\publish.ps1 -SelfContained` si quieres que funcione en un PC que no tenga .NET 10 instalado.
@@ -68,18 +79,17 @@ Para armar los dos archivos del Release (instalador y zip portable) hace falta [
 
 Deja en `release\` el `-setup.exe`, el `-win-x64.zip` y muestra el SHA-256 de cada uno. La versión sale del `<Version>` de `src\LiberadorOneDrive.App\LiberadorOneDrive.App.csproj`.
 
-Si abres el `.exe` del servicio con doble clic, no aparece ninguna consola: se abre la aplicación.
-
-> Al instalar el servicio, la app copia `servicio\` a `C:\Program Files\Liberador OneDrive\servicio\` y Windows lo ejecuta desde ahí. Si publicas una versión nueva del servicio, desinstálalo y vuelve a instalarlo desde la app (el instalador lo hace solo).
-
 ## Uso
 
-1. Abre `dist\LiberadorOneDrive.exe`. Pide permisos de administrador porque instala y controla un servicio.
+1. Abre `LiberadorOneDrive.exe` con doble clic (no hace falta «Ejecutar como administrador»; de hecho conviene que no).
 2. Revisa las carpetas, el intervalo y las opciones, y pulsa **Guardar configuración**.
-3. En **Servicio de Windows**, pulsa **Instalar servicio**. La app copia el servicio a `C:\Program Files\Liberador OneDrive\servicio` (donde solo escriben los administradores) y lo registra desde ahí. Se instala con **su propia cuenta**, `NT SERVICE\LiberadorOneDrive` (una «cuenta virtual» que Windows crea con el servicio): no hace falta contraseña, funciona aunque entres a Windows solo con PIN y el servicio **solo puede escribir en tus carpetas de origen y destino** (ver [Seguridad](#seguridad)).
-   - Opción avanzada **Usar otra cuenta con contraseña**: el servicio corre con esa cuenta y la app le da los mismos permisos en las carpetas. Tiene que ser una **cuenta estándar, sin permisos de administrador** (la app rechaza las de administrador, que suele ser la tuya). Comprueba la contraseña antes de instalar y, si no es correcta, no instala nada. Necesita la contraseña de la cuenta (el PIN no sirve). Lo normal es dejar la casilla sin marcar.
-4. El servicio arranca solo con Windows. Si cambias algo en la app, el servicio lo aplica a los pocos segundos de guardar.
-5. **Ejecutar ahora** le pide al servicio un ciclo inmediato. Si está detenido, la app ofrece iniciarlo: los archivos los mueve siempre el servicio, con su cuenta, nunca la app (que corre como administrador). En el modo demo los mueve la app, dentro de la carpeta de la demo.
+3. En **Tarea programada**, pulsa **Instalar tarea**. Se crea una tarea de Windows que corre con **tu usuario**, solo cuando tienes la sesión iniciada, sin contraseña y con privilegios limitados (no los más altos). Se llama `LiberadorOneDrive-<SID de tu usuario>` (puedes verla con `Get-ScheduledTask LiberadorOneDrive-*`). Arranca cuando inicias sesión, no tiene límite de tiempo, corre también con batería, se reinicia si falla y no admite dos copias a la vez. No abre ninguna ventana.
+4. Si cambias algo en la app, la tarea lo aplica a los pocos segundos de guardar.
+5. **Ejecutar ahora** le pide a la tarea un ciclo inmediato (la inicia antes si estaba detenida). Los archivos los mueve la tarea; en el modo demo los mueve la app, dentro de la carpeta de la demo.
+6. Si un ciclo no pudo mover archivos por falta de permisos, la tarjeta **Tarea programada** lo muestra en naranja («no pudo mover N archivo(s) por falta de permisos») sin que tengas que abrir el registro.
+7. **Desinstalar** quita la tarea. Los archivos ya movidos y tu configuración no se tocan.
+
+Si abres la app con otra cuenta de administrador (por ejemplo, aceptando el aviso de Windows con las credenciales de otro usuario), la app no instala la tarea: tiene que ser del usuario que tiene la sesión abierta. Si no puede saber quién es, tampoco instala.
 
 ### Opciones
 
@@ -95,55 +105,51 @@ Si abres el `.exe` del servicio con doble clic, no aparece ninguna consola: se a
 ### Acerca de y aviso de versión nueva
 
 - **Acerca de** (botón arriba a la derecha): nombre y versión de la app, autor, enlaces al [portfolio](https://gurizzo.github.io/Portfolio/) y a este repo, y los créditos de lo que es de terceros.
-- **Aviso de versión nueva** (en las versiones posteriores a la 1.0.0): al abrir la ventana, como mucho una vez por día, la app mira si hay un Release más nuevo. Si lo hay, muestra un aviso con **Descargar** (abre en el navegador el archivo que corresponde: el instalador si la app se instaló con él, el zip si es la portable) y **Ahora no** (no vuelve a avisar de esa versión). Nunca descarga ni instala nada sola.
+- **Aviso de versión nueva** (en las versiones posteriores a la 1.0.0): al abrir la ventana, como mucho una vez por día, la app mira si hay un Release más nuevo. Si lo hay, muestra un aviso con **Descargar** (abre en el navegador el archivo que corresponde: el instalador si la app se instaló con él, el zip si es la portable) y **Ahora no** (no vuelve a avisar de esa versión). No descarga ni instala nada sola.
 
 ## Cosas a tener en cuenta
 
-- **Archivos «solo en línea»**: OneDrive deja los clips solo en la nube. La app y el servicio marcan las carpetas de origen como «Mantener siempre en este dispositivo», y OneDrive los descarga en tu sesión. El servicio solo mueve los archivos que ya están completos en el disco; los demás se quedan para el siguiente ciclo. Para que se descarguen, OneDrive tiene que estar abierto. El primer ciclo puede tardar y gasta ancho de banda.
+- **Archivos «solo en línea»**: OneDrive deja los clips solo en la nube. La app y la tarea marcan las carpetas de origen como «Mantener siempre en este dispositivo», y OneDrive los descarga en tu sesión. La tarea solo mueve los archivos que ya están completos en el disco; los demás se quedan para el siguiente ciclo. Para que se descarguen, OneDrive tiene que estar abierto. El primer ciclo puede tardar y gasta ancho de banda.
 - **Papelera de OneDrive**: lo que se borra de OneDrive pasa a su papelera online. Esa papelera puede seguir ocupando cuota hasta que la vacíes o hasta que pasen unos 30 días. Si necesitas el espacio enseguida, vacíala desde onedrive.live.com.
-- Si mover un archivo falla, se intenta copiar → verificar el tamaño → borrar el original. Si el original no se puede borrar, se elimina la copia para no dejar duplicados.
+- Si mover un archivo falla, se intenta copiar → verificar el tamaño → borrar el original. Si el original no se puede borrar y sigue ahí, se elimina la copia para no dejar duplicados. Si el original ya no está, se conserva la copia.
 
 ## Privacidad
 
 - Las carpetas, los archivos y la configuración no salen de la PC.
 - Lo único que la app consulta por Internet es `https://api.github.com/repos/Gurizzo/Liberador-OneDrive/releases/latest`, al abrir la ventana y como mucho una vez por día, para saber si hay una versión nueva. Es un pedido público, sin cuentas ni claves, que no manda datos tuyos, de la PC ni de los archivos: solo se identifica como `LiberadorOneDrive`. Como en cualquier conexión, GitHub ve la dirección IP.
 - Sin conexión o con un error no pasa nada: la app sigue igual y no muestra errores.
-- El servicio de Windows no consulta nada en Internet.
+- La tarea programada no consulta nada en Internet.
 
 ## Seguridad
 
-- **Cuenta del servicio.** Desde la 1.1.0 el servicio no corre como SYSTEM sino como `NT SERVICE\LiberadorOneDrive`, una cuenta sin contraseña que solo tiene los permisos que le da la app:
-  - **Modificar** en las carpetas de origen (vídeos e imágenes) y en la de destino, y en lo que haya adentro. La app se lo da al instalar y al guardar, y se lo quita a las carpetas que dejas de usar y al desinstalar (solo quita la regla que agregó ella; las carpetas quedan anotadas en `HKLM\SOFTWARE\LiberadorOneDrive`).
-  - En `C:\ProgramData\LiberadorOneDrive`: lectura de la configuración y escritura solo en `status.json` y en la carpeta `logs`.
-  - Si la carpeta de destino no existe (por ejemplo `C:\Xbox multimedia`), la app la crea con permisos propios: tú, el sistema, los administradores y el servicio. Así no hereda el «Modificar» para todos los usuarios que tiene la raíz de `C:\`. Si ya existe y otros usuarios pueden escribir en ella o en sus subcarpetas (por ejemplo, la creó la v1.0.0), la app ofrece cerrarla: todo lo de adentro queda a nombre de Administradores y sin reglas propias, y se quitan los enlaces que haya. Los archivos no se tocan.
-  - Si `C:\ProgramData\LiberadorOneDrive` es un enlace (cualquier usuario puede crear carpetas en ProgramData), la app quita el enlace y crea la carpeta de verdad.
-  - Si la carpeta la podían modificar otros usuarios (así la dejaba la v1.0.0) o la creó otro usuario, la app no la arregla en el lugar: la aparta como `LiberadorOneDrive.anterior-…` y crea una nueva. Copia la configuración solo si es válida y pide revisar las carpetas de origen y destino. La carpeta apartada se puede borrar; el desinstalador no la toca. Si no puede dejarla a nombre de Administradores, no guarda, no instala y no actualiza nada, y lo avisa.
-  - **OneDrive**: el servicio entra a tu carpeta de OneDrive sin permiso sobre tu perfil (Windows deja atravesar carpetas a todas las cuentas) y solo mueve los archivos que ya están descargados; los «solo en línea» los salta hasta que OneDrive los baje en tu sesión.
-- La carpeta de datos (`C:\ProgramData\LiberadorOneDrive`) solo la pueden modificar los administradores y el sistema; el resto de los usuarios solo la lee. La app (que corre como administrador) cierra los permisos al arrancar y al guardar, y borra lo que haya adentro que sea un enlace o un archivo con varios enlaces duros. Así se corrigen también los permisos que dejaba la v1.0.0. La app escribe su registro en la carpeta principal y el servicio el suyo en `logs`: la app nunca escribe donde puede escribir el servicio, y lo que borra o ajusta en `logs` lo hace por handle, comprobando la ruta real.
-- Las carpetas tienen que tener la forma `X:\carpeta` (un disco de esta PC): no se aceptan rutas de red, `\\?\`, `\\.\` ni `:` después de la unidad. El servicio nunca mueve ni escribe archivos dentro de Windows, Archivos de programa ni ProgramData, y no sigue enlaces simbólicos, junctions ni unidades hechas con `subst` (compara la ruta real de cada carpeta): ni en las carpetas de origen y destino, ni al recorrer subcarpetas, ni en el registro de actividad.
-- Windows ejecuta el servicio desde una copia en `C:\Program Files\Liberador OneDrive\servicio`, no desde la carpeta de la app, que tu usuario puede modificar. Antes de copiarlo, la app comprueba que sus archivos tienen la huella SHA-256 que se grabó al compilar esa versión.
-- **Si instalaste el servicio con la v1.0.0** (o con una versión que lo dejaba como SYSTEM), actualiza la app y toca **Reinstalar servicio**: lo quita y lo vuelve a instalar con su propia cuenta y desde Archivos de programa. La app te lo recuerda al abrirse.
+- **La tarea corre con tu usuario, sin elevar.** Es una tarea del Programador de tareas de Windows con tu cuenta, token interactivo y nivel de ejecución «limitado». No usa contraseñas, no corre como SYSTEM ni como administrador, y puede tocar lo mismo que ya puedes tocar tú (incluidos los clips que Xbox deja con permisos propios). La app instala la tarea solo si el usuario del proceso es el mismo que tiene la sesión abierta.
+- **La app ya no pide administrador.** Todo lo que escribe (configuración, estado, registro) está en `%LOCALAPPDATA%\LiberadorOneDrive`, tu carpeta. Lo único que necesita permisos es quitar el servicio de la 1.0.0/1.1.0, y eso lo hace un PowerShell de Windows elevado con un guion que viaja en la línea de comandos. El guion con permiso de administrador no ejecuta archivos de la app ni módulos del usuario. Solo quita el servicio, su copia y su clave. No se afirma que sea imposible de abusar: es una reducción del riesgo.
+- Las carpetas tienen que tener la forma `X:\carpeta` (un disco de esta PC): no se aceptan rutas de red, `\\?\`, `\\.\` ni `:` después de la unidad. La tarea rechaza mover o escribir archivos dentro de Windows, Archivos de programa y ProgramData, y no sigue enlaces simbólicos, junctions ni unidades hechas con `subst` (compara la ruta real de cada carpeta).
+- Al migrar, la configuración anterior se copia solo si es válida (la de la 1.0.0 podía modificarla cualquier usuario de la PC) y, si la carpeta de origen no es de SYSTEM ni de Administradores, solo después de que lo confirmes.
+- Si la configuración existe pero no se puede leer (archivo roto, vacío o un enlace), la tarea **no mueve nada** y lo avisa en la ventana, en vez de usar las carpetas por defecto. La ventana muestra valores por defecto y te pide confirmar antes de sobrescribir la configuración guardada.
+- Entre discos distintos, la tarea copia siempre a un archivo `.partial` y lo renombra al final: si se corta a mitad (por ejemplo al detenerla), no queda un archivo incompleto con el nombre final. Un `.partial` viejo se sobrescribe en el ciclo siguiente.
+- Los archivos que Xbox deja en OneDrive tienen una lista de permisos protegida (solo SYSTEM, Administradores y tu usuario) y la carpeta de OneDrive niega borrar archivos a «Todos»: tu usuario puede mover los clips porque es su dueño con control total.
 
 ## Archivos
 
-- Configuración: `C:\ProgramData\LiberadorOneDrive\settings.json`
-- Estado del servicio: `C:\ProgramData\LiberadorOneDrive\status.json`
-- Registro (también visible en la app): `C:\ProgramData\LiberadorOneDrive\app.log` (lo que hace la app) y `logs\servicio.log` (lo que hace el servicio), cada uno con su `.old.log`. El de la v1.0.0, `logs\actividad.log`, se sigue mostrando.
-- Permisos que la app dio al servicio: en `HKLM\SOFTWARE\LiberadorOneDrive` (`CarpetasConPermiso` y `CuentaConPermiso`), para poder quitarlos.
-- Copia del servicio que ejecuta Windows: `C:\Program Files\Liberador OneDrive\servicio\` y, en `HKLM\SOFTWARE\LiberadorOneDrive`, la carpeta de la app desde la que se instaló.
+- Configuración: `%LOCALAPPDATA%\LiberadorOneDrive\settings.json`
+- Estado de la tarea y totales: `%LOCALAPPDATA%\LiberadorOneDrive\status.json`
+- Registro (también visible en la app): `%LOCALAPPDATA%\LiberadorOneDrive\logs\actividad.log` (con su `.old.log`)
+- Pedido de «Ejecutar ahora»: `%LOCALAPPDATA%\LiberadorOneDrive\run-now.flag`
+- Lista de carpetas que quedaron por revisar al migrar: `%LOCALAPPDATA%\LiberadorOneDrive\permisos-pendientes.json` (solo existe si quedó algo pendiente)
 - Marcador de instalación: `instalado.txt` junto a `LiberadorOneDrive.exe` (lo deja el instalador; la portable no lo tiene). Solo sirve para que el aviso de versión nueva ofrezca el instalador.
-- Aviso de versión nueva: `%LOCALAPPDATA%\LiberadorOneDrive\actualizaciones.json` (por usuario: la fecha de la última consulta y la versión a la que se le dijo «Ahora no»). En modo demo va dentro de la carpeta de la demo.
+- Aviso de versión nueva: `%LOCALAPPDATA%\LiberadorOneDrive\actualizaciones.json` (la fecha de la última consulta y la versión a la que se le dijo «Ahora no»). En modo demo va dentro de la carpeta de la demo.
+- La tarea se llama `LiberadorOneDrive-<SID de tu usuario>` en el Programador de tareas de Windows.
 
 ## Estructura
 
 ```
-src/LiberadorOneDrive.Core      Configuración, registro, lógica de movimiento (FileMover) y aviso de versión nueva (Actualizaciones)
-src/LiberadorOneDrive.Service   Servicio de Windows (Worker Service). "--once" ejecuta un ciclo y termina
-src/LiberadorOneDrive.App       App de escritorio WPF (tema oscuro), instalación del servicio y ventana Acerca de
+src/LiberadorOneDrive.Core      Configuración, registro, lógica de movimiento (FileMover), tarea programada, migración y aviso de versión nueva
+src/LiberadorOneDrive.App       App de escritorio WPF (tema oscuro) y Acerca de; con «--tarea» corre sin ventana como la tarea programada
 tests/LiberadorOneDrive.Pruebas Pruebas unitarias (MSTest)
 instalador/                     Instalador de Inno Setup (LiberadorOneDrive.iss) y el marcador instalado.txt
 armar-release.ps1               Arma el instalador y el zip portable del Release
-assets/                         Icono (app.ico) compartido por la app y el servicio; se regenera con generar-icono.ps1
+assets/                         Icono (app.ico); se regenera con generar-icono.ps1
 docs/demo.gif                   Demostración, grabada con tools/grabar-demo.ps1 (modo --demo + UI Automation + ffmpeg)
 ```
 
@@ -151,7 +157,7 @@ docs/demo.gif                   Demostración, grabada con tools/grabar-demo.ps1
 
 Lo mismo que muestra la ventana **Acerca de**:
 
-- **.NET, WPF y sus librerías** (incluye `System.ServiceProcess.ServiceController` y `Microsoft.Extensions.Hosting.WindowsServices`; el instalador y el `.zip` traen el runtime de .NET): Microsoft y .NET Foundation, licencia MIT ([dotnet/runtime](https://github.com/dotnet/runtime/blob/main/LICENSE.TXT), [dotnet/wpf](https://github.com/dotnet/wpf/blob/main/LICENSE.TXT)).
+- **.NET, WPF y sus librerías** (el instalador y el `.zip` traen el runtime de .NET): Microsoft y .NET Foundation, licencia MIT ([dotnet/runtime](https://github.com/dotnet/runtime/blob/main/LICENSE.TXT), [dotnet/wpf](https://github.com/dotnet/wpf/blob/main/LICENSE.TXT)).
 - **Fuentes e íconos de Windows** (Segoe UI, Segoe Fluent Icons, Cascadia Mono, Consolas): Microsoft. Se usan las que ya trae Windows; no se incluyen en la app.
 - **Ícono de la app**: diseño propio de Gurizzo, generado con `assets/generar-icono.ps1`.
 - Los textos de las licencias van en `THIRD-PARTY-NOTICES.txt`, que `publish.ps1` copia junto a la app.

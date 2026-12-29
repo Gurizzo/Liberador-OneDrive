@@ -5,21 +5,27 @@ namespace LiberadorOneDrive.App;
 
 /// <summary>
 /// Modo demostración ("LiberadorOneDrive.exe --demo [carpeta]"): crea carpetas de ejemplo con
-/// archivos ficticios, usa su propia carpeta de datos y simula el servicio de Windows.
+/// archivos ficticios, usa su propia carpeta de datos y simula la tarea programada.
 /// No instala nada, no toca OneDrive ni la configuración real.
 /// </summary>
 public static class DemoMode
 {
     public static bool Enabled { get; private set; }
-    public static ServiceState State { get; set; } = ServiceState.NoInstalado;
+    public static EstadoDeLaTarea Estado { get; set; } = EstadoDeLaTarea.NoInstalada;
 
     private static readonly string[] Games = ["Neon Drift", "Skyforge Arena", "Pixel Rally", "Starfall Odyssey"];
 
-    public static void Start(string? root)
+    /// <summary>Prepara la demo. Devuelve el motivo si no se puede usar la carpeta (no se borra ni escribe nada ajeno), o null.</summary>
+    public static string? Start(string? root)
     {
+        string? error;
+        if (root is null)
+        {
+            root = CarpetaDeDemo.ElegirPorDefecto(Path.GetTempPath(), out error);
+            if (root is null) return error;
+        }
+        else if ((error = CarpetaDeDemo.Preparar(root)) is not null) return error;
         Enabled = true;
-        root ??= Path.Combine(Path.GetTempPath(), "LiberadorOneDrive-demo");
-        if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
 
         var oneDrive = Path.Combine(root, "OneDrive");
         var videos = Directory.CreateDirectory(Path.Combine(oneDrive, "Vídeos", "Xbox Game DVR")).FullName;
@@ -39,10 +45,11 @@ public static class DemoMode
             ImagesSource = images,
             Destination = Path.Combine(root, "Xbox multimedia"),
         });
-        Log.Info("Modo demostración: carpetas de ejemplo creadas. El servicio de Windows se simula.");
+        Log.Info("Modo demostración: carpetas de ejemplo creadas. La tarea programada se simula.");
+        return null;
     }
 
-    /// <summary>Simula lo que el servicio escribiría en status.json tras un ciclo.</summary>
+    /// <summary>Simula lo que la tarea escribiría en status.json tras un ciclo.</summary>
     public static void RecordRun(MoveResult result, Settings settings)
     {
         var st = StatusStore.Load();
@@ -50,6 +57,7 @@ public static class DemoMode
         st.LastMovedCount = result.Moved;
         st.LastMovedBytes = result.Bytes;
         st.LastErrorCount = result.Errors;
+        st.UltimosSinPermiso = result.SinPermiso;
         st.TotalMovedCount += result.Moved;
         st.TotalMovedBytes += result.Bytes;
         st.LastMessage = result.ToString();

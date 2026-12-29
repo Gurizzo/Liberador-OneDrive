@@ -4,8 +4,7 @@ Liberador OneDrive - avisos de terceros
 La app incluye o usa los siguientes componentes de terceros. Es lo mismo que
 muestra la ventana "Acerca de" y la sección "Créditos" del README.
 
-1. .NET (runtime, bibliotecas, System.ServiceProcess.ServiceController,
-   Microsoft.Extensions.Hosting.WindowsServices)
+1. .NET (runtime y bibliotecas)
    Microsoft y .NET Foundation - Licencia MIT
    https://github.com/dotnet/runtime/blob/main/LICENSE.TXT
    El runtime incluye a su vez componentes de terceros, listados en:
