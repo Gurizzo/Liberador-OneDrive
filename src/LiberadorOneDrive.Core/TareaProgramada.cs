@@ -15,7 +15,7 @@ public enum EstadoDeLaTarea { NoInstalada, Corriendo, Detenida, OtraCopia, Desco
 public static class TareaProgramada
 {
     public const string ArgumentoDeLaTarea = "--tarea";
-    /// <summary>Solo para pruebas: «--tarea --datos &lt;carpeta&gt;» usa otra carpeta de datos en vez de la real.</summary>
+    /// <summary>«--tarea --datos &lt;carpeta&gt;» (y «--orden-tarea ... --datos &lt;carpeta&gt;», que usa el desinstalador) usa otra carpeta de datos en vez de la real.</summary>
     public const string ArgumentoDeDatos = "--datos";
     /// <summary>Solo para pruebas: «--orden-tarea ... --nombre &lt;nombre&gt;» actúa sobre una tarea de otro nombre.</summary>
     public const string ArgumentoDeNombre = "--nombre";

@@ -49,7 +49,7 @@ Si prefieres hacerlo a mano, en «Terminal (Administrador)»: `sc.exe stop Liber
 .\LiberadorOneDrive.exe --demo
 ```
 
-Crea carpetas de ejemplo en `%TEMP%\LiberadorOneDrive-demo` con clips y capturas ficticios, y simula la tarea. No instala nada, no toca OneDrive y no usa la configuración real. La carpeta tiene que estar vacía o ser de una demo anterior; si tiene otros archivos, la app avisa y no toca nada. En cada arranque borra lo que haya en sus subcarpetas `OneDrive`, `datos` y `Xbox multimedia`, aunque lo hayas guardado tú. El resto no lo toca.
+Crea carpetas de ejemplo en `%TEMP%\LiberadorOneDrive-demo` con clips y capturas ficticios, y simula la tarea. No instala nada, no toca OneDrive y no usa la configuración real. Si indicas otra carpeta con `--demo <carpeta>`, tiene que estar vacía o ser de una demo anterior; si tiene otros archivos, la app avisa y no toca nada. En cada arranque borra lo que haya en sus subcarpetas `OneDrive`, `datos` y `Xbox multimedia`, aunque lo hayas guardado tú. El resto no lo toca.
 
 ## Compilar
 
@@ -123,7 +123,7 @@ Si abres la app con otra cuenta de administrador (por ejemplo, aceptando el avis
 ## Seguridad
 
 - **La tarea corre con tu usuario, sin elevar.** Es una tarea del Programador de tareas de Windows con tu cuenta, token interactivo y nivel de ejecución «limitado». No usa contraseñas, no corre como SYSTEM ni como administrador, y puede tocar lo mismo que ya puedes tocar tú (incluidos los clips que Xbox deja con permisos propios). La app instala la tarea solo si el usuario del proceso es el mismo que tiene la sesión abierta.
-- **La app ya no pide administrador.** Todo lo que escribe (configuración, estado, registro) está en `%LOCALAPPDATA%\LiberadorOneDrive`, tu carpeta. Lo único que necesita permisos es quitar el servicio de la 1.0.0/1.1.0, y eso lo hace un PowerShell de Windows elevado con un guion que viaja en la línea de comandos: El guion con permiso de administrador no ejecuta archivos de la app ni módulos del usuario. Solo quita el servicio, su copia y su clave. No se afirma que sea imposible de abusar: es una reducción del riesgo.
+- **La app ya no pide administrador.** Todo lo que escribe (configuración, estado, registro) está en `%LOCALAPPDATA%\LiberadorOneDrive`, tu carpeta. Lo único que necesita permisos es quitar el servicio de la 1.0.0/1.1.0, y eso lo hace un PowerShell de Windows elevado con un guion que viaja en la línea de comandos. El guion con permiso de administrador no ejecuta archivos de la app ni módulos del usuario. Solo quita el servicio, su copia y su clave. No se afirma que sea imposible de abusar: es una reducción del riesgo.
 - Las carpetas tienen que tener la forma `X:\carpeta` (un disco de esta PC): no se aceptan rutas de red, `\\?\`, `\\.\` ni `:` después de la unidad. La tarea rechaza mover o escribir archivos dentro de Windows, Archivos de programa y ProgramData, y no sigue enlaces simbólicos, junctions ni unidades hechas con `subst` (compara la ruta real de cada carpeta).
 - Al migrar, la configuración anterior se copia solo si es válida (la de la 1.0.0 podía modificarla cualquier usuario de la PC) y, si la carpeta de origen no es de SYSTEM ni de Administradores, solo después de que lo confirmes.
 - Si la configuración existe pero no se puede leer (archivo roto, vacío o un enlace), la tarea **no mueve nada** y lo avisa en la ventana, en vez de usar las carpetas por defecto. La ventana muestra valores por defecto y te pide confirmar antes de sobrescribir la configuración guardada.

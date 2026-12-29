@@ -229,7 +229,7 @@ public static class ServicioAnterior
             Log.Info("La app corre elevada: los permisos del servicio anterior se quitan al abrirla normal.");
             return lista.Carpetas;
         }
-        CuentaValida(lista.Cuenta, out var sid);
+        if (!CuentaValida(lista.Cuenta, out var sid) || sid is null) return lista.Carpetas;
         var sinQuitar = new List<string>();
         foreach (var carpeta in lista.Carpetas)
         {
