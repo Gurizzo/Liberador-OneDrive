@@ -37,9 +37,9 @@ Esas versiones movían los archivos con un servicio de Windows. En la 1.1.1 lo r
 
 - Copia tu configuración y tus totales a `%LOCALAPPDATA%\LiberadorOneDrive` (no se pierden ni se borran antes de tiempo).
 - Si la carpeta anterior (`C:\ProgramData\LiberadorOneDrive`) no es de SYSTEM ni de Administradores, la app te muestra las rutas y pide confirmación antes de leerla.
-- Windows pide permiso de administrador **una sola vez** para detener y quitar el servicio, la regla de «Modificar» que la 1.1.0 le puso en tus carpetas (solo esa regla exacta; no se tocan rutas con enlaces), su clave de `HKLM\SOFTWARE\LiberadorOneDrive` y su copia en `C:\Program Files\Liberador OneDrive`. Esta versión **no borra** `C:\ProgramData\LiberadorOneDrive`: la deja como estaba y, cuando quieras, la puedes borrar a mano, igual que las carpetas `C:\ProgramData\LiberadorOneDrive.anterior-*` que dejó la 1.1.0.
+- Windows pide permiso de administrador **una sola vez** para detener y quitar el servicio, su copia en Archivos de programa (`C:\Program Files\Liberador OneDrive`) y su clave del registro (`HKLM\SOFTWARE\LiberadorOneDrive`). Después, ya sin ese permiso, la app quita la regla de «Modificar» que la 1.1.0 puso en tus carpetas (solo esa regla; no toca carpetas que sean enlaces). Esta versión **no borra** `C:\ProgramData\LiberadorOneDrive`: la deja como estaba y, cuando quieras, la puedes borrar a mano, igual que las carpetas `C:\ProgramData\LiberadorOneDrive.anterior-*` que dejó la 1.1.0.
 - La tarea se instala recién cuando la app comprueba que el servicio ya no existe (o está detenido y marcado para borrar), para que no muevan los dos a la vez. La app solo da por buena la limpieza si el guion termina con éxito (0) o con «quedó algo sin quitar» (2, con el detalle en el registro); cualquier otro resultado se informa como falla y no se instala la tarea.
-- Si el servicio no se pudo quitar, el guion lo vuelve a iniciar para dejarlo como estaba; si ni eso pudo, la ventana dice que quedó detenido. Si falla un permiso, la clave de `HKLM` no se borra, para poder reintentar.
+- Si el servicio no se pudo quitar, el guion lo vuelve a iniciar para dejarlo como estaba; si ni eso pudo, la ventana dice que quedó detenido. Si no se puede quitar un permiso, la app lo avisa, guarda la lista de carpetas y lo vuelve a intentar al abrirse. Si cancelas el aviso de Windows, no se cambia ningún permiso.
 
 Si prefieres hacerlo a mano, en «Terminal (Administrador)»: `sc.exe stop LiberadorOneDrive` y `sc.exe delete LiberadorOneDrive`.
 
@@ -49,7 +49,7 @@ Si prefieres hacerlo a mano, en «Terminal (Administrador)»: `sc.exe stop Liber
 .\LiberadorOneDrive.exe --demo
 ```
 
-Crea carpetas de ejemplo en `%TEMP%\LiberadorOneDrive-demo` con clips y capturas ficticios, y simula la tarea. No instala nada, no toca OneDrive y no usa la configuración real.
+Crea carpetas de ejemplo en `%TEMP%\LiberadorOneDrive-demo` con clips y capturas ficticios, y simula la tarea. No instala nada, no toca OneDrive y no usa la configuración real. La carpeta tiene que estar vacía o ser de una demo anterior; si tiene otros archivos, la app avisa y no toca nada. En cada arranque borra lo que haya en sus subcarpetas `OneDrive`, `datos` y `Xbox multimedia`, aunque lo hayas guardado tú. El resto no lo toca.
 
 ## Compilar
 
@@ -111,7 +111,7 @@ Si abres la app con otra cuenta de administrador (por ejemplo, aceptando el avis
 
 - **Archivos «solo en línea»**: OneDrive deja los clips solo en la nube. La app y la tarea marcan las carpetas de origen como «Mantener siempre en este dispositivo», y OneDrive los descarga en tu sesión. La tarea solo mueve los archivos que ya están completos en el disco; los demás se quedan para el siguiente ciclo. Para que se descarguen, OneDrive tiene que estar abierto. El primer ciclo puede tardar y gasta ancho de banda.
 - **Papelera de OneDrive**: lo que se borra de OneDrive pasa a su papelera online. Esa papelera puede seguir ocupando cuota hasta que la vacíes o hasta que pasen unos 30 días. Si necesitas el espacio enseguida, vacíala desde onedrive.live.com.
-- Si mover un archivo falla, se intenta copiar → verificar el tamaño → borrar el original. Si el original no se puede borrar, se elimina la copia para no dejar duplicados.
+- Si mover un archivo falla, se intenta copiar → verificar el tamaño → borrar el original. Si el original no se puede borrar y sigue ahí, se elimina la copia para no dejar duplicados. Si el original ya no está, se conserva la copia.
 
 ## Privacidad
 
@@ -123,10 +123,10 @@ Si abres la app con otra cuenta de administrador (por ejemplo, aceptando el avis
 ## Seguridad
 
 - **La tarea corre con tu usuario, sin elevar.** Es una tarea del Programador de tareas de Windows con tu cuenta, token interactivo y nivel de ejecución «limitado». No usa contraseñas, no corre como SYSTEM ni como administrador, y puede tocar lo mismo que ya puedes tocar tú (incluidos los clips que Xbox deja con permisos propios). La app instala la tarea solo si el usuario del proceso es el mismo que tiene la sesión abierta.
-- **La app ya no pide administrador.** Todo lo que escribe (configuración, estado, registro) está en `%LOCALAPPDATA%\LiberadorOneDrive`, tu carpeta. Lo único que necesita permisos es quitar el servicio de la 1.0.0/1.1.0, y eso lo hace un PowerShell de Windows elevado con un guion que viaja en la línea de comandos: el guion no ejecuta con permisos de administrador archivos que un programa sin privilegios pueda cambiar (ni la app, que está en una carpeta tuya), fija el `PSModulePath` a los módulos de Windows y llama a `sc.exe` y `cmd.exe` por ruta completa. No se afirma que sea imposible de abusar: es una reducción del riesgo.
+- **La app ya no pide administrador.** Todo lo que escribe (configuración, estado, registro) está en `%LOCALAPPDATA%\LiberadorOneDrive`, tu carpeta. Lo único que necesita permisos es quitar el servicio de la 1.0.0/1.1.0, y eso lo hace un PowerShell de Windows elevado con un guion que viaja en la línea de comandos: El guion con permiso de administrador no ejecuta archivos de la app ni módulos del usuario. Solo quita el servicio, su copia y su clave. No se afirma que sea imposible de abusar: es una reducción del riesgo.
 - Las carpetas tienen que tener la forma `X:\carpeta` (un disco de esta PC): no se aceptan rutas de red, `\\?\`, `\\.\` ni `:` después de la unidad. La tarea rechaza mover o escribir archivos dentro de Windows, Archivos de programa y ProgramData, y no sigue enlaces simbólicos, junctions ni unidades hechas con `subst` (compara la ruta real de cada carpeta).
 - Al migrar, la configuración anterior se copia solo si es válida (la de la 1.0.0 podía modificarla cualquier usuario de la PC) y, si la carpeta de origen no es de SYSTEM ni de Administradores, solo después de que lo confirmes.
-- Si la configuración existe pero no se puede leer (archivo roto, vacío o un enlace), la tarea **no mueve nada** y lo avisa en la ventana, en vez de usar las carpetas por defecto.
+- Si la configuración existe pero no se puede leer (archivo roto, vacío o un enlace), la tarea **no mueve nada** y lo avisa en la ventana, en vez de usar las carpetas por defecto. La ventana muestra valores por defecto y te pide confirmar antes de sobrescribir la configuración guardada.
 - Entre discos distintos, la tarea copia siempre a un archivo `.partial` y lo renombra al final: si se corta a mitad (por ejemplo al detenerla), no queda un archivo incompleto con el nombre final. Un `.partial` viejo se sobrescribe en el ciclo siguiente.
 - Los archivos que Xbox deja en OneDrive tienen una lista de permisos protegida (solo SYSTEM, Administradores y tu usuario) y la carpeta de OneDrive niega borrar archivos a «Todos»: tu usuario puede mover los clips porque es su dueño con control total.
 
@@ -136,6 +136,7 @@ Si abres la app con otra cuenta de administrador (por ejemplo, aceptando el avis
 - Estado de la tarea y totales: `%LOCALAPPDATA%\LiberadorOneDrive\status.json`
 - Registro (también visible en la app): `%LOCALAPPDATA%\LiberadorOneDrive\logs\actividad.log` (con su `.old.log`)
 - Pedido de «Ejecutar ahora»: `%LOCALAPPDATA%\LiberadorOneDrive\run-now.flag`
+- Lista de carpetas que quedaron por revisar al migrar: `%LOCALAPPDATA%\LiberadorOneDrive\permisos-pendientes.json` (solo existe si quedó algo pendiente)
 - Marcador de instalación: `instalado.txt` junto a `LiberadorOneDrive.exe` (lo deja el instalador; la portable no lo tiene). Solo sirve para que el aviso de versión nueva ofrezca el instalador.
 - Aviso de versión nueva: `%LOCALAPPDATA%\LiberadorOneDrive\actualizaciones.json` (la fecha de la última consulta y la versión a la que se le dijo «Ahora no»). En modo demo va dentro de la carpeta de la demo.
 - La tarea se llama `LiberadorOneDrive-<SID de tu usuario>` en el Programador de tareas de Windows.
