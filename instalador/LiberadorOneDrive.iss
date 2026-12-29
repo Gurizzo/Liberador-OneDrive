@@ -9,7 +9,7 @@
 ;   «LiberadorOneDrive.exe --orden-tarea detener|quitar», y solo si es la tarea de ESTA copia:
 ;     · al actualizar, la detiene antes de copiar archivos (si no, el .exe estaría en uso). Si estaba corriendo,
 ;       la vuelve a iniciar al terminar (silenciosa o no);
-;     · al desinstalar, la quita.
+;     · al desinstalar, la quita (una vez confirmada la desinstalación).
 ; - El servicio de la 1.0.0 o 1.1.0 lo migra la app (pide administrador una sola vez, desde su ventana).
 ; - Al desinstalar pregunta si borrar la configuración (No por defecto). Borra solo archivos propios, por
 ;   nombre exacto, y solo si existe el archivo de configuración. En modo silencioso no borra nada.
@@ -160,17 +160,11 @@ end;
 
 { ---------------- Desinstalar ---------------- }
 
-{ Se quita la tarea de esta carpeta (la de otra copia no se toca). Si no se puede, se avisa y se sigue: una tarea que
-  apunta a un programa que ya no está solo falla sin molestar, y se puede borrar desde el Programador de tareas. }
+{ La tarea de esta carpeta se quita en CurUninstallStepChanged (la de otra copia no se toca), no acá: si la persona
+  contesta «No» a «¿Desea desinstalar?», la app tiene que quedar con su tarea. }
 function InitializeUninstall: Boolean;
-var
-  Carpeta: String;
 begin
   Result := True;
-  Carpeta := ExpandConstant('{app}');
-  if AppConOrdenesDeTarea(Carpeta) and (OrdenALaTarea(Carpeta, 'quitar') = 1) and not UninstallSilent then
-    MsgBox('No se pudo quitar la tarea programada «LiberadorOneDrive». Se desinstala igual: podés borrarla a mano desde ' +
-      'el Programador de tareas de Windows.', mbInformation, MB_OK);
   if RegKeyExists(HKLM64, '{#ClaveServicioAnterior}') and not UninstallSilent then
     MsgBox('Ojo: sigue instalado el servicio de Windows de una versión anterior (1.0.0 o 1.1.0). Esta desinstalación no lo ' +
       'toca. Para quitarlo, instalá la última versión y tocá «Migrar a la tarea», o ejecutá en «Terminal (Administrador)»: ' +
@@ -214,6 +208,12 @@ var
   Datos: String;
 begin
   if CurUninstallStep <> usUninstall then Exit;
+  { Si no se puede quitar la tarea, se avisa y se sigue: una tarea que apunta a un programa que ya no está solo falla sin
+    molestar, y se puede borrar desde el Programador de tareas. }
+  Datos := ExpandConstant('{app}');
+  if AppConOrdenesDeTarea(Datos) and (OrdenALaTarea(Datos, 'quitar') = 1) and not UninstallSilent then
+    MsgBox('No se pudo quitar la tarea programada «LiberadorOneDrive-<SID de tu usuario>». Se desinstala igual: podés ' +
+      'borrarla a mano desde el Programador de tareas de Windows.', mbInformation, MB_OK);
   { En modo silencioso no se borra nada de la configuración. }
   if UninstallSilent then Exit;
   Datos := ExpandConstant('{#CarpetaDatos}');
