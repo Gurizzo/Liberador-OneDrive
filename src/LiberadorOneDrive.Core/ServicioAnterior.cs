@@ -250,11 +250,11 @@ public static class ServicioAnterior
     /// Windows (o el servicio sigue) no se cambia ningún permiso. Devuelve el código del guion y las carpetas donde el
     /// permiso no se pudo quitar (no impiden instalar la tarea).
     /// </summary>
-    public static (int Codigo, List<string> PermisosSinQuitar) Limpiar(Func<int> quitarServicio, Func<bool> servicioActivo, RegistryKey raiz, string clave)
+    public static (int Codigo, List<string> PermisosSinQuitar) Limpiar(Func<int> quitarServicio, Func<bool> servicioActivo, RegistryKey raiz, string clave, bool soloSiNoEsAdmin = true)
     {
         GuardarListaDePermisos(raiz, clave);
         var codigo = quitarServicio();
-        var sinQuitar = codigo is Listo or QuedaAlgo && !servicioActivo() ? QuitarPermisosPendientes() : PermisosPendientesDeQuitar();
+        var sinQuitar = codigo is Listo or QuedaAlgo && !servicioActivo() ? QuitarPermisosPendientes(soloSiNoEsAdmin) : PermisosPendientesDeQuitar();
         return (codigo, sinQuitar);
     }
 

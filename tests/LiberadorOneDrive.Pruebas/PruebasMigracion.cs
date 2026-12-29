@@ -350,7 +350,7 @@ public class PruebasMigracion
             Assert.AreEqual(1, sinQuitar.Count);
 
             // Reintento: servicio ausente y el guion salió bien → se quita sin elevar.
-            var (codigo2, sinQuitar2) = ServicioAnterior.Limpiar(() => ServicioAnterior.Listo, () => false, Microsoft.Win32.Registry.CurrentUser, clave);
+            var (codigo2, sinQuitar2) = ServicioAnterior.Limpiar(() => ServicioAnterior.Listo, () => false, Microsoft.Win32.Registry.CurrentUser, clave, soloSiNoEsAdmin: false);
             Assert.AreEqual(ServicioAnterior.Listo, codigo2);
             Assert.AreEqual(0, sinQuitar2.Count);
             Assert.IsFalse(AclTexto(carpeta).Contains(SidDelServicio), "la regla exacta se quita sin elevar");
