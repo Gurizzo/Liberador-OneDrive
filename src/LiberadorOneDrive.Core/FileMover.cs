@@ -266,6 +266,9 @@ public static class FileMover
     internal static bool MismoVolumen(string a, string b) =>
         string.Equals(Path.GetPathRoot(a), Path.GetPathRoot(b), StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Solo para pruebas: se llama justo antes de borrar el original, para simular que desaparece.</summary>
+    internal static Action<string>? AntesDeBorrarElOriginal;
+
     internal static void MoveOne(FileInfo file, string target, bool overwrite)
     {
         // Entre volúmenes, File.Move copia directo al nombre final: si el proceso se corta (la tarea puede
@@ -308,15 +311,21 @@ public static class FileMover
         var atributos = file.Attributes;
         try
         {
+            AntesDeBorrarElOriginal?.Invoke(file.FullName);
             if ((atributos & FileAttributes.ReadOnly) != 0) File.SetAttributes(file.FullName, atributos & ~FileAttributes.ReadOnly);
             File.Delete(file.FullName);
         }
         catch
         {
-            try { if (File.Exists(file.FullName)) File.SetAttributes(file.FullName, atributos); } catch { /* ignorado */ }
-            // Si no se puede borrar el original, se deshace la copia para no duplicar archivos.
-            TryDelete(target);
-            throw;
+            // La copia se deshace solo si se confirma que el original sigue ahí. Si ya no existe (o hay duda), la copia
+            // es la única que queda: se conserva.
+            if (File.Exists(file.FullName))
+            {
+                try { File.SetAttributes(file.FullName, atributos); } catch { /* ignorado */ }
+                TryDelete(target);
+                throw;
+            }
+            Log.Warn($"El original de {file.Name} ya no estaba al borrarlo; se conserva la copia en el destino.");
         }
     }
 
