@@ -430,10 +430,76 @@ public class PruebasMigracion
         // Rutas con forma inválida o protegidas: se descartan.
         File.WriteAllText(archivo, JsonSerializer.Serialize(new { Cuenta = SidDelServicio, Carpetas = new[] { @"\\servidor\recurso", @"C:\Windows", "relativa" } }));
         Assert.AreEqual(0, CarpetasPendientes().Length);
+        // Campos nulos o ausentes, SID mal formado o de un tipo no aceptado: se descarta sin lanzar excepciones.
+        foreach (var json in new[]
+        {
+            "{\"Carpetas\":[\"C:\\\\x\"]}",
+            "{\"Cuenta\":null,\"Carpetas\":[\"C:\\\\x\"]}",
+            "{\"Cuenta\":\"" + SidDelServicio + "\"}",
+            "{\"Cuenta\":\"" + SidDelServicio + "\",\"Carpetas\":null}",
+            "{\"Cuenta\":\"S-1-5-21--\",\"Carpetas\":[\"C:\\\\x\"]}",
+            "{\"Cuenta\":\"S-1-5-21-1\",\"Carpetas\":[\"C:\\\\x\"]}",
+            "{\"Cuenta\":\"S-1-12-1-2-3-4\",\"Carpetas\":[\"C:\\\\x\"]}",
+            "null",
+            "[]",
+        })
+        {
+            File.WriteAllText(archivo, json);
+            Assert.AreEqual(0, CarpetasPendientes().Length, json);
+            Assert.AreEqual(0, ServicioAnterior.QuitarPermisosPendientes(soloSiNoEsAdmin: false).Count, json);
+        }
         // JSON roto: no se usa.
         File.WriteAllText(archivo, "{ roto");
         Assert.AreEqual(0, CarpetasPendientes().Length);
         Assert.IsTrue(AclTexto(victima).Contains(SidDelServicio));
+    }
+
+    [TestMethod]
+    public void UnaUnidadDesconectadaDejaLaCarpetaPendienteYUnaCarpetaBorradaSeDaPorResuelta()
+    {
+        using var c = new CarpetaDePrueba();
+        var clave = @"Software\LiberadorPrueba-" + Guid.NewGuid().ToString("N");
+        var libres = "QRSTUVWXYZ".Where(l => !DriveInfo.GetDrives().Any(d => d.Name[0] == l)).ToArray();
+        if (libres.Length == 0) Assert.Inconclusive("No hay letra de unidad libre.");
+        var sinUnidad = libres[0] + @":\Xbox";
+        var borrada = Path.Combine(c.Raiz, "ya-no-existe");
+        using (ClaveDePrueba(clave, sinUnidad, borrada)) { }
+        try
+        {
+            ServicioAnterior.GuardarListaDePermisos(Microsoft.Win32.Registry.CurrentUser, clave);
+            var sinQuitar = ServicioAnterior.QuitarPermisosPendientes(soloSiNoEsAdmin: false);
+
+            CollectionAssert.AreEqual(new[] { sinUnidad }, sinQuitar, "la unidad desconectada queda pendiente");
+            CollectionAssert.AreEqual(new[] { sinUnidad }, CarpetasPendientes(), "y se conserva en la lista");
+        }
+        finally
+        {
+            Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(clave, throwOnMissingSubKey: false);
+        }
+    }
+
+    [TestMethod]
+    public void UnaCuentaDeUnTipoNoAceptadoNoGuardaListaNiTocaPermisos()
+    {
+        using var c = new CarpetaDePrueba();
+        var clave = @"Software\LiberadorPrueba-" + Guid.NewGuid().ToString("N");
+        var carpeta = Directory.CreateDirectory(Path.Combine(c.Raiz, "OneDrive")).FullName;
+        using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(clave))
+        {
+            k.SetValue("CarpetasConPermiso", new[] { carpeta }, Microsoft.Win32.RegistryValueKind.MultiString);
+            k.SetValue("CuentaConPermiso", "S-1-12-1-2-3-4");
+        }
+        try
+        {
+            ServicioAnterior.GuardarListaDePermisos(Microsoft.Win32.Registry.CurrentUser, clave);
+
+            Assert.IsFalse(File.Exists(Path.Combine(AppPaths.DataDir, "permisos-pendientes.json")));
+            Assert.AreEqual(0, ServicioAnterior.QuitarPermisosPendientes(soloSiNoEsAdmin: false).Count);
+        }
+        finally
+        {
+            Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(clave, throwOnMissingSubKey: false);
+        }
     }
 
     [TestMethod]

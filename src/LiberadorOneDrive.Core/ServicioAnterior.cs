@@ -139,9 +139,6 @@ public static class ServicioAnterior
         if ($fallos -gt 0) { exit 2 } else { exit 0 }
         """;
 
-    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
-    private static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string nombre, uint acceso, uint compartir, IntPtr seguridad, uint creacion, uint banderas, IntPtr plantilla);
-
     private static string ArchivoDePermisosPendientes => Path.Combine(AppPaths.DataDir, "permisos-pendientes.json");
 
     private sealed class PermisosPendientes
@@ -158,6 +155,12 @@ public static class ServicioAnterior
     {
         using var k = raiz.OpenSubKey(clave);
         if (k?.GetValue("CarpetasConPermiso") is not string[] carpetas || k.GetValue("CuentaConPermiso") is not string cuenta) return;
+        if (!CuentaValida(cuenta, out _))
+        {
+            // Sin imprimir el SID: solo se deja constancia de que no se tocan permisos.
+            Log.Warn("La cuenta que dejó el servicio anterior no es de un tipo aceptado: no se quitan sus permisos.");
+            return;
+        }
         var lista = new PermisosPendientes { Cuenta = cuenta, Carpetas = carpetas.ToList() };
         // Si ya había una lista pendiente (un intento anterior) se suman, para no perder carpetas.
         var previa = LeerPendientes();
@@ -173,18 +176,37 @@ public static class ServicioAnterior
         File.Move(tmp, ArchivoDePermisosPendientes, overwrite: true);
     }
 
-    /// <summary>La lista guardada son datos no confiables (están en una carpeta del usuario): se valida todo y no se usa nada dudoso.</summary>
+    /// <summary>Solo se aceptan cuentas de servicio (S-1-5-80-…) o de usuario local (S-1-5-21-…) con un SID bien formado.</summary>
+    private static bool CuentaValida(string? cuenta, out SecurityIdentifier? sid)
+    {
+        sid = null;
+        try
+        {
+            if (cuenta is null || !System.Text.RegularExpressions.Regex.IsMatch(cuenta, @"^S-1-5-(80|21)-[0-9]+(-[0-9]+)+$")) return false;
+            sid = new SecurityIdentifier(cuenta);
+            return true;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// La lista guardada son datos no confiables (están en una carpeta del usuario): se valida todo y cualquier problema
+    /// (archivo roto, campos nulos, SID mal formado) devuelve null, sin excepciones.
+    /// </summary>
     private static PermisosPendientes? LeerPendientes()
     {
         try
         {
             if (!File.Exists(ArchivoDePermisosPendientes) || Enlaces.TieneEnlace(ArchivoDePermisosPendientes)) return null;
             var lista = System.Text.Json.JsonSerializer.Deserialize<PermisosPendientes>(File.ReadAllText(ArchivoDePermisosPendientes, Encoding.UTF8));
-            if (lista is null || !System.Text.RegularExpressions.Regex.IsMatch(lista.Cuenta, @"^S-1-5-(80|21)-[0-9-]+$")) return null;
+            if (lista?.Carpetas is null || !CuentaValida(lista.Cuenta, out _)) return null;
             lista.Carpetas = lista.Carpetas.Where(c => !string.IsNullOrWhiteSpace(c) && RutasProtegidas.FormaValida(c) && !RutasProtegidas.EsProtegida(c)).ToList();
             return lista;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        catch (Exception)
         {
             return null;
         }
@@ -195,8 +217,7 @@ public static class ServicioAnterior
 
     /// <summary>
     /// Paso 3: quita la regla exacta del servicio con los permisos de la propia persona (sin elevar), solo si el servicio ya
-    /// no está activo. Cada carpeta se abre sin seguir enlaces y sin dejar que la renombren mientras se cambia su lista de
-    /// permisos; las que sean enlaces o estén dentro de uno se rechazan. Devuelve las carpetas donde no se pudo (la lista
+    /// no está activo. Las carpetas que sean enlaces o estén dentro de uno se rechazan, y solo se quita la regla exacta. Devuelve las carpetas donde no se pudo (la lista
     /// guardada se conserva con ellas para reintentar; si no queda ninguna, se borra). Con la app elevada no toca nada.
     /// </summary>
     public static List<string> QuitarPermisosPendientes(bool soloSiNoEsAdmin = true)
@@ -208,16 +229,20 @@ public static class ServicioAnterior
             Log.Info("La app corre elevada: los permisos del servicio anterior se quitan al abrirla normal.");
             return lista.Carpetas;
         }
-        var sid = new SecurityIdentifier(lista.Cuenta);
+        CuentaValida(lista.Cuenta, out var sid);
         var sinQuitar = new List<string>();
         foreach (var carpeta in lista.Carpetas)
         {
             try
             {
-                if (!Directory.Exists(carpeta)) continue;
-                // FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT; sin compartir DELETE: no la pueden renombrar ni reemplazar.
-                using var manija = CreateFile(carpeta, 0x80, 3, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
-                if (manija.IsInvalid) throw new IOException("no se pudo abrir la carpeta (error " + System.Runtime.InteropServices.Marshal.GetLastWin32Error() + ")");
+                if (!Directory.Exists(carpeta))
+                {
+                    // Si falta toda la unidad (desconectada), la carpeta no está resuelta: queda pendiente. Si la unidad está y la
+                    // carpeta no, ya no hay nada que quitar.
+                    var unidad = Path.GetPathRoot(carpeta);
+                    if (string.IsNullOrEmpty(unidad) || !Directory.Exists(unidad)) throw new IOException("la unidad no está disponible");
+                    continue;
+                }
                 if (Enlaces.TieneEnlace(carpeta)) throw new IOException("es un enlace o está dentro de uno");
                 var info = new DirectoryInfo(carpeta);
                 var acl = info.GetAccessControl(AccessControlSections.Access);

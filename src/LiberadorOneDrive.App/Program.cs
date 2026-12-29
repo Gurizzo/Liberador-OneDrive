@@ -24,6 +24,8 @@ public static class Program
         if (indice >= 0)
         {
             Log.Source = "instalador";
+            var carpetaDeDatos = Array.FindIndex(args, a => a.Equals(TareaProgramada.ArgumentoDeDatos, StringComparison.OrdinalIgnoreCase));
+            if (carpetaDeDatos >= 0 && carpetaDeDatos + 1 < args.Length) AppPaths.UseDataDir(args[carpetaDeDatos + 1]);
             var nombre = Array.FindIndex(args, a => a.Equals(TareaProgramada.ArgumentoDeNombre, StringComparison.OrdinalIgnoreCase));
             return OrdenDeTarea(indice + 1 < args.Length ? args[indice + 1].ToLowerInvariant() : "",
                 nombre >= 0 && nombre + 1 < args.Length ? args[nombre + 1] : null);
@@ -55,6 +57,21 @@ public static class Program
         return app.Run();
     }
 
+    /// <summary>Para el desinstalador: antes de borrar la lista de permisos pendientes, intenta quitarlos (sin elevar y sin mensajes). 0 si no queda ninguno.</summary>
+    private static int QuitarPermisosPendientesEnSilencio()
+    {
+        try
+        {
+            if (ServicioAnterior.PermisosPendientesDeQuitar().Count == 0) return 0;
+            if (ServicioAnterior.HayServicioActivo()) return 1;
+            return ServicioAnterior.QuitarPermisosPendientes().Count == 0 ? 0 : 1;
+        }
+        catch
+        {
+            return 1;
+        }
+    }
+
     /// <summary>Espera hasta 15 s a que no quede otro proceso con este mismo .exe (el Programador marca la tarea como detenida un instante antes).</summary>
     private static void EsperarQueTermineElPrograma()
     {
@@ -79,7 +96,8 @@ public static class Program
     /// </summary>
     private static int OrdenDeTarea(string orden, string? nombre)
     {
-        if (orden is not ("detener" or "quitar" or "iniciar")) return 3;
+        if (orden is not ("detener" or "quitar" or "iniciar" or "permisos")) return 3;
+        if (orden == "permisos") return QuitarPermisosPendientesEnSilencio();
         try
         {
             var (estado, _) = TareaProgramada.Estado(Environment.ProcessPath!, nombre);

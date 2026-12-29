@@ -187,7 +187,13 @@ end;
 procedure BorrarConfiguracion(Datos: String);
 var
   Logs: String;
+  Codigo: Integer;
 begin
+  { Si quedaron permisos del servicio anterior sin quitar, se intenta quitarlos (sin elevar y en silencio) antes de borrar la lista. }
+  if FileExists(AddBackslash(Datos) + 'permisos-pendientes.json') and not EsEnlace(Datos) and AppConOrdenesDeTarea(ExpandConstant('{app}')) then
+    Exec(AddBackslash(ExpandConstant('{app}')) + 'LiberadorOneDrive.exe', '--orden-tarea permisos --datos "' + RemoveBackslashUnlessRoot(Datos) + '"', '', SW_HIDE, ewWaitUntilTerminated, Codigo);
+  BorrarSiExiste(AddBackslash(Datos) + 'permisos-pendientes.json');
+  BorrarSiExiste(AddBackslash(Datos) + 'permisos-pendientes.json.tmp');
   BorrarSiExiste(AddBackslash(Datos) + 'settings.json');
   BorrarSiExiste(AddBackslash(Datos) + 'settings.json.tmp');
   BorrarSiExiste(AddBackslash(Datos) + 'status.json');
