@@ -9,6 +9,24 @@ namespace LiberadorOneDrive.Pruebas;
 [TestClass]
 public class PruebasMigracion
 {
+    private string _datosAnteriores = "";
+
+    // Los registros y el estado que escribe el código van a una carpeta de prueba, nunca a la configuración real.
+    [TestInitialize]
+    public void AislarDatos()
+    {
+        _datosAnteriores = AppPaths.DataDir;
+        AppPaths.UseDataDir(Path.Combine(Path.GetTempPath(), "liberador-pruebas", "datos-" + Guid.NewGuid().ToString("N")));
+    }
+
+    [TestCleanup]
+    public void RestaurarDatos()
+    {
+        var usada = AppPaths.DataDir;
+        AppPaths.UseDataDir(_datosAnteriores);
+        try { Directory.Delete(usada, recursive: true); } catch { /* ignorado */ }
+    }
+
     private static string Guardar(string carpeta, Settings s, ServiceStatus? estado = null)
     {
         Directory.CreateDirectory(carpeta);
@@ -113,7 +131,11 @@ public class PruebasMigracion
         var anterior = Guardar(Path.Combine(c.Raiz, "anterior"), Valida(c.Raiz), new ServiceStatus { TotalMovedCount = 3 });
         var nueva = Path.Combine(c.Raiz, "nueva");
 
-        // El dueño es el usuario común (no SYSTEM ni Administradores).
+        // El dueño es el usuario común (no SYSTEM ni Administradores), también si la prueba corre elevada (CI).
+        var info = new DirectoryInfo(anterior);
+        var seguridad = info.GetAccessControl();
+        seguridad.SetOwner(System.Security.Principal.WindowsIdentity.GetCurrent().User!);
+        info.SetAccessControl(seguridad);
         Assert.IsFalse(MigracionDeDatos.DuenoDeConfianza(anterior));
         Assert.AreEqual(ResultadoDeCopia.RequiereConfirmacion, MigracionDeDatos.Copiar(anterior, nueva));
         Assert.IsFalse(Directory.Exists(nueva), "sin confirmar no se copia ni se crea nada");
