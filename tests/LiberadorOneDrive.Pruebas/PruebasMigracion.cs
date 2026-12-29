@@ -237,75 +237,6 @@ public class PruebasMigracion
         return k;
     }
 
-    [TestMethod]
-    public void ElGuionDeLimpiezaQuitaLaReglaExactaLaCopiaYLaClaveYConservaLosDatosAnteriores()
-    {
-        using var c = new CarpetaDePrueba();
-        var clave = @"Software\LiberadorPrueba-" + Guid.NewGuid().ToString("N");
-        var conPermiso = Directory.CreateDirectory(Path.Combine(c.Raiz, "OneDrive")).FullName;
-        var programas = Path.Combine(c.Raiz, "ArchivosDePrograma", "Liberador OneDrive");
-        Directory.CreateDirectory(Path.Combine(programas, "servicio"));
-        File.WriteAllText(Path.Combine(programas, "servicio", "x.exe"), "x");
-        var datos = Directory.CreateDirectory(Path.Combine(c.Raiz, "ProgramData", "LiberadorOneDrive")).FullName;
-        File.WriteAllText(Path.Combine(datos, "settings.json"), "{}");
-        // Otra regla de la misma cuenta, que no es la de la 1.1.0 (solo lectura): no se toca.
-        var otra = Directory.CreateDirectory(Path.Combine(c.Raiz, "Otra")).FullName;
-        DarPermiso(otra, System.Security.AccessControl.FileSystemRights.ReadAndExecute);
-        DarPermiso(conPermiso, System.Security.AccessControl.FileSystemRights.Modify);
-        Assert.IsTrue(AclTexto(conPermiso).Contains(SidDelServicio), "el permiso de prueba no se puso");
-        using (ClaveDePrueba(clave, conPermiso, Path.Combine(c.Raiz, "ya-no-existe"))) { }
-        try
-        {
-            var (codigo, salida) = CorrerGuion(ServicioAnterior.Guion("LiberadorServicioQueNoExiste", "HKCU:", clave, programas));
-
-            Assert.AreEqual(0, codigo, salida);
-            Assert.IsFalse(AclTexto(conPermiso).Contains(SidDelServicio), "la regla del servicio tiene que desaparecer");
-            Assert.IsFalse(Directory.Exists(programas), "la copia se quita y la carpeta vacía también");
-            Assert.IsNull(Microsoft.Win32.Registry.CurrentUser.OpenSubKey(clave));
-            Assert.IsTrue(File.Exists(Path.Combine(datos, "settings.json")), "la carpeta de datos anterior se conserva");
-
-            // Solo la regla exacta: una de la misma cuenta con otros permisos se deja.
-            using (ClaveDePrueba(clave, otra)) { }
-            Assert.AreEqual(0, CorrerGuion(ServicioAnterior.Guion("LiberadorServicioQueNoExiste", "HKCU:", clave, programas)).Codigo);
-            Assert.IsTrue(AclTexto(otra).Contains(SidDelServicio), "una regla distinta no se toca");
-        }
-        finally
-        {
-            Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(clave, throwOnMissingSubKey: false);
-        }
-    }
-
-    [TestMethod]
-    public void ElGuionNoTocaCarpetasConEnlaceYSiAlgunPermisoFallaConservaLaClave()
-    {
-        using var c = new CarpetaDePrueba();
-        var clave = @"Software\LiberadorPrueba-" + Guid.NewGuid().ToString("N");
-        var programas = Path.Combine(c.Raiz, "ArchivosDePrograma", "Liberador OneDrive");
-        var ajena = Directory.CreateDirectory(Path.Combine(c.Raiz, "ajena")).FullName;
-        File.WriteAllText(Path.Combine(ajena, "importante.txt"), "no se toca");
-        DarPermiso(ajena, System.Security.AccessControl.FileSystemRights.Modify);
-        Directory.CreateDirectory(programas);
-        PruebasSeguridad.CrearJunction(Path.Combine(programas, "servicio"), ajena); // la copia es ahora un enlace
-        var enlace = Path.Combine(c.Raiz, "enlace");
-        PruebasSeguridad.CrearJunction(enlace, ajena);
-        using (ClaveDePrueba(clave, enlace)) { }
-        try
-        {
-            var (codigo, salida) = CorrerGuion(ServicioAnterior.Guion("LiberadorServicioQueNoExiste", "HKCU:", clave, programas));
-
-            Assert.AreEqual(2, codigo, salida);
-            StringAssert.Contains(salida, "enlace");
-            Assert.IsFalse(Directory.Exists(Path.Combine(programas, "servicio")), "el enlace en lugar de la copia se quita");
-            Assert.IsTrue(File.Exists(Path.Combine(ajena, "importante.txt")), "lo que había detrás del enlace no se toca");
-            Assert.IsTrue(AclTexto(ajena).Contains(SidDelServicio), "no se cambian permisos a través de un enlace");
-            Assert.IsNotNull(Microsoft.Win32.Registry.CurrentUser.OpenSubKey(clave), "con un permiso sin quitar, la clave queda para reintentar");
-        }
-        finally
-        {
-            Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(clave, throwOnMissingSubKey: false);
-        }
-    }
-
     // ───────── Raíz de sincronización de la nube (OneDrive la marca como punto de reanálisis, pero no es un enlace) ─────────
 
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
@@ -344,8 +275,169 @@ public class PruebasMigracion
         return CfConvertToPlaceholder(h, new byte[] { 1 }, 1, 1 /* MARK_IN_SYNC */, IntPtr.Zero, IntPtr.Zero);
     }
 
+    private static string[] CarpetasPendientes() => ServicioAnterior.PermisosPendientesDeQuitar().ToArray();
+
     [TestMethod]
-    public void UnaCarpetaDentroDeUnaRaizDeSincronizacionDeLaNubeNoSeTomaPorEnlace()
+    public void ElGuionSoloQuitaElServicioSuCopiaYSuClaveYNoTocaPermisosNiDatos()
+    {
+        using var c = new CarpetaDePrueba();
+        var clave = @"Software\LiberadorPrueba-" + Guid.NewGuid().ToString("N");
+        var conPermiso = Directory.CreateDirectory(Path.Combine(c.Raiz, "OneDrive")).FullName;
+        var programas = Path.Combine(c.Raiz, "ArchivosDePrograma", "Liberador OneDrive");
+        Directory.CreateDirectory(Path.Combine(programas, "servicio"));
+        File.WriteAllText(Path.Combine(programas, "servicio", "x.exe"), "x");
+        var datos = Directory.CreateDirectory(Path.Combine(c.Raiz, "ProgramData", "LiberadorOneDrive")).FullName;
+        File.WriteAllText(Path.Combine(datos, "settings.json"), "{}");
+        DarPermiso(conPermiso, System.Security.AccessControl.FileSystemRights.Modify);
+        using (ClaveDePrueba(clave, conPermiso)) { }
+        try
+        {
+            var (codigo, salida) = CorrerGuion(ServicioAnterior.Guion("LiberadorServicioQueNoExiste", "HKCU:", clave, programas));
+
+            Assert.AreEqual(0, codigo, salida);
+            Assert.IsFalse(Directory.Exists(programas), "la copia se quita y la carpeta vacía también");
+            Assert.IsNull(Microsoft.Win32.Registry.CurrentUser.OpenSubKey(clave));
+            Assert.IsTrue(AclTexto(conPermiso).Contains(SidDelServicio), "el guion elevado no cambia permisos");
+            Assert.IsTrue(File.Exists(Path.Combine(datos, "settings.json")), "la carpeta de datos anterior se conserva");
+        }
+        finally
+        {
+            Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(clave, throwOnMissingSubKey: false);
+        }
+    }
+
+    [TestMethod]
+    public void ElGuionNoSigueUnEnlaceEnLugarDeLaCopiaDelServicio()
+    {
+        using var c = new CarpetaDePrueba();
+        var clave = @"Software\LiberadorPrueba-" + Guid.NewGuid().ToString("N");
+        var programas = Path.Combine(c.Raiz, "ArchivosDePrograma", "Liberador OneDrive");
+        var ajena = Directory.CreateDirectory(Path.Combine(c.Raiz, "ajena")).FullName;
+        File.WriteAllText(Path.Combine(ajena, "importante.txt"), "no se toca");
+        Directory.CreateDirectory(programas);
+        PruebasSeguridad.CrearJunction(Path.Combine(programas, "servicio"), ajena);
+
+        var (codigo, salida) = CorrerGuion(ServicioAnterior.Guion("LiberadorServicioQueNoExiste", "HKCU:", clave, programas));
+
+        Assert.AreEqual(0, codigo, salida);
+        Assert.IsFalse(Directory.Exists(Path.Combine(programas, "servicio")), "se quita el enlace");
+        Assert.IsTrue(File.Exists(Path.Combine(ajena, "importante.txt")), "lo que había detrás no se toca");
+    }
+
+    [TestMethod]
+    public void ElGuionNoContieneNadaQueCambiePermisosNiCompileCodigo()
+    {
+        var guion = ServicioAnterior.Guion("LiberadorOneDrive", "HKLM:", AppPaths.ClaveRegistroAnterior, AppPaths.CarpetaProgramasAnterior);
+        foreach (var prohibido in new[] { "Add-Type", "SetAccessControl", "GetAccessControl", "RemoveAccessRule", "icacls", "CreateFile" })
+            Assert.IsFalse(guion.Contains(prohibido), prohibido);
+    }
+
+    [TestMethod]
+    public void SiSeCancelaElAvisoDeWindowsNoSeCambiaNingunPermisoYLaListaQuedaParaReintentar()
+    {
+        using var c = new CarpetaDePrueba();
+        var clave = @"Software\LiberadorPrueba-" + Guid.NewGuid().ToString("N");
+        var carpeta = Directory.CreateDirectory(Path.Combine(c.Raiz, "OneDrive")).FullName;
+        DarPermiso(carpeta, System.Security.AccessControl.FileSystemRights.Modify);
+        using (ClaveDePrueba(clave, carpeta)) { }
+        try
+        {
+            var (codigo, sinQuitar) = ServicioAnterior.Limpiar(() => ServicioAnterior.SinPermiso, () => true, Microsoft.Win32.Registry.CurrentUser, clave);
+
+            Assert.AreEqual(ServicioAnterior.SinPermiso, codigo);
+            Assert.IsTrue(AclTexto(carpeta).Contains(SidDelServicio), "cancelar el aviso no cambia permisos");
+            CollectionAssert.AreEqual(new[] { carpeta }, CarpetasPendientes(), "la lista queda guardada");
+            Assert.AreEqual(1, sinQuitar.Count);
+
+            // Reintento: servicio ausente y el guion salió bien → se quita sin elevar.
+            var (codigo2, sinQuitar2) = ServicioAnterior.Limpiar(() => ServicioAnterior.Listo, () => false, Microsoft.Win32.Registry.CurrentUser, clave);
+            Assert.AreEqual(ServicioAnterior.Listo, codigo2);
+            Assert.AreEqual(0, sinQuitar2.Count);
+            Assert.IsFalse(AclTexto(carpeta).Contains(SidDelServicio), "la regla exacta se quita sin elevar");
+            Assert.AreEqual(0, CarpetasPendientes().Length, "sin pendientes la lista se borra");
+        }
+        finally
+        {
+            Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(clave, throwOnMissingSubKey: false);
+        }
+    }
+
+    [TestMethod]
+    public void SiElServicioSigueActivoOElGuionFallaNoSeQuitaNingunPermiso()
+    {
+        using var c = new CarpetaDePrueba();
+        var clave = @"Software\LiberadorPrueba-" + Guid.NewGuid().ToString("N");
+        var carpeta = Directory.CreateDirectory(Path.Combine(c.Raiz, "OneDrive")).FullName;
+        DarPermiso(carpeta, System.Security.AccessControl.FileSystemRights.Modify);
+        using (ClaveDePrueba(clave, carpeta)) { }
+        try
+        {
+            ServicioAnterior.Limpiar(() => ServicioAnterior.Listo, () => true, Microsoft.Win32.Registry.CurrentUser, clave);
+            ServicioAnterior.Limpiar(() => ServicioAnterior.NoSeQuito, () => false, Microsoft.Win32.Registry.CurrentUser, clave);
+            ServicioAnterior.Limpiar(() => ServicioAnterior.ReiniciadoSinQuitar, () => false, Microsoft.Win32.Registry.CurrentUser, clave);
+
+            Assert.IsTrue(AclTexto(carpeta).Contains(SidDelServicio));
+        }
+        finally
+        {
+            Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(clave, throwOnMissingSubKey: false);
+        }
+    }
+
+    [TestMethod]
+    public void LosPermisosSeQuitanSoloConLaReglaExactaYNoSeSiguenEnlaces()
+    {
+        using var c = new CarpetaDePrueba();
+        var clave = @"Software\LiberadorPrueba-" + Guid.NewGuid().ToString("N");
+        var propia = Directory.CreateDirectory(Path.Combine(c.Raiz, "propia")).FullName;
+        var otra = Directory.CreateDirectory(Path.Combine(c.Raiz, "otra")).FullName;
+        var real = Directory.CreateDirectory(Path.Combine(c.Raiz, "real", "Xbox")).FullName;
+        var enlace = Path.Combine(c.Raiz, "enlace");
+        PruebasSeguridad.CrearJunction(enlace, Path.Combine(c.Raiz, "real"));
+        DarPermiso(propia, System.Security.AccessControl.FileSystemRights.Modify);
+        DarPermiso(otra, System.Security.AccessControl.FileSystemRights.ReadAndExecute);
+        DarPermiso(real, System.Security.AccessControl.FileSystemRights.Modify);
+        using (ClaveDePrueba(clave, propia, otra, Path.Combine(enlace, "Xbox"))) { }
+        try
+        {
+            ServicioAnterior.GuardarListaDePermisos(Microsoft.Win32.Registry.CurrentUser, clave);
+            var sinQuitar = ServicioAnterior.QuitarPermisosPendientes(soloSiNoEsAdmin: false);
+
+            Assert.IsFalse(AclTexto(propia).Contains(SidDelServicio));
+            Assert.IsTrue(AclTexto(otra).Contains(SidDelServicio), "otra regla de la misma cuenta no se toca");
+            Assert.IsTrue(AclTexto(real).Contains(SidDelServicio), "detrás de un junction no se cambia nada");
+            CollectionAssert.AreEqual(new[] { Path.Combine(enlace, "Xbox") }, sinQuitar, "la carpeta con enlace se informa para reintentar");
+            CollectionAssert.AreEqual(new[] { Path.Combine(enlace, "Xbox") }, CarpetasPendientes(), "y queda en la lista");
+        }
+        finally
+        {
+            Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(clave, throwOnMissingSubKey: false);
+        }
+    }
+
+    [TestMethod]
+    public void UnaListaGuardadaAdulteradaNoSeUsa()
+    {
+        using var c = new CarpetaDePrueba();
+        var victima = Directory.CreateDirectory(Path.Combine(c.Raiz, "victima")).FullName;
+        DarPermiso(victima, System.Security.AccessControl.FileSystemRights.Modify);
+        Directory.CreateDirectory(AppPaths.DataDir);
+        var archivo = Path.Combine(AppPaths.DataDir, "permisos-pendientes.json");
+
+        // Cuenta que no es una cuenta de servicio ni de usuario local: se descarta toda la lista.
+        File.WriteAllText(archivo, JsonSerializer.Serialize(new { Cuenta = "S-1-1-0", Carpetas = new[] { victima } }));
+        Assert.AreEqual(0, ServicioAnterior.QuitarPermisosPendientes(soloSiNoEsAdmin: false).Count);
+        // Rutas con forma inválida o protegidas: se descartan.
+        File.WriteAllText(archivo, JsonSerializer.Serialize(new { Cuenta = SidDelServicio, Carpetas = new[] { @"\\servidor\recurso", @"C:\Windows", "relativa" } }));
+        Assert.AreEqual(0, CarpetasPendientes().Length);
+        // JSON roto: no se usa.
+        File.WriteAllText(archivo, "{ roto");
+        Assert.AreEqual(0, CarpetasPendientes().Length);
+        Assert.IsTrue(AclTexto(victima).Contains(SidDelServicio));
+    }
+
+    [TestMethod]
+    public void UnaCarpetaDentroDeUnaCarpetaDeLaNubeNoSeTomaPorEnlace()
     {
         using var c = new CarpetaDePrueba();
         var raiz = Directory.CreateDirectory(Path.Combine(c.Raiz, "NubePrueba")).FullName;
@@ -359,7 +451,6 @@ public class PruebasMigracion
         long? conectado = null;
         try
         {
-            // Tabla de callbacks vacía: solo el terminador (tipo CF_CALLBACK_TYPE_NONE = 0xFFFFFFFF, sin función).
             var hrConexion = CfConnectSyncRoot(raiz, new long[] { 0xFFFFFFFFL, 0 }, IntPtr.Zero, 0, out var llave);
             if (hrConexion != 0) Assert.Inconclusive($"No se pudo conectar la raíz de prueba (HRESULT 0x{hrConexion:X8}).");
             conectado = llave;
@@ -368,12 +459,12 @@ public class PruebasMigracion
             if (conv != 0) Assert.Inconclusive($"No se pudo convertir la carpeta en marcador de la nube (HRESULT 0x{conv:X8}).");
             Assert.IsTrue((File.GetAttributes(marcador) & FileAttributes.ReparsePoint) != 0, "la carpeta de la nube tiene que ser un punto de reanálisis, como la de OneDrive");
             using (ClaveDePrueba(clave, origen)) { }
+            ServicioAnterior.GuardarListaDePermisos(Microsoft.Win32.Registry.CurrentUser, clave);
 
-            var (codigo, salida) = CorrerGuion(ServicioAnterior.Guion("LiberadorServicioQueNoExiste", "HKCU:", clave, Path.Combine(c.Raiz, "ArchivosDePrograma")));
+            var sinQuitar = ServicioAnterior.QuitarPermisosPendientes(soloSiNoEsAdmin: false);
 
-            Assert.AreEqual(0, codigo, salida);
-            Assert.IsFalse(AclTexto(origen).Contains(SidDelServicio), "la regla del servicio tiene que quitarse dentro de la carpeta de la nube");
-            Assert.IsNull(Microsoft.Win32.Registry.CurrentUser.OpenSubKey(clave));
+            Assert.AreEqual(0, sinQuitar.Count);
+            Assert.IsFalse(AclTexto(origen).Contains(SidDelServicio), "la regla se quita dentro de una carpeta de la nube");
         }
         finally
         {
@@ -381,70 +472,6 @@ public class PruebasMigracion
             if (conectado is not null) CfDisconnectSyncRoot(conectado.Value);
             CfUnregisterSyncRoot(raiz);
         }
-    }
-
-    [TestMethod]
-    public void UnaCarpetaDentroDeUnJunctionSiSeRechaza()
-    {
-        using var c = new CarpetaDePrueba();
-        var clave = @"Software\LiberadorPrueba-" + Guid.NewGuid().ToString("N");
-        var real = Directory.CreateDirectory(Path.Combine(c.Raiz, "real", "Xbox")).FullName;
-        DarPermiso(real, System.Security.AccessControl.FileSystemRights.Modify);
-        var enlace = Path.Combine(c.Raiz, "enlace");
-        PruebasSeguridad.CrearJunction(enlace, Path.Combine(c.Raiz, "real"));
-        using (ClaveDePrueba(clave, Path.Combine(enlace, "Xbox"))) { }
-        try
-        {
-            var (codigo, salida) = CorrerGuion(ServicioAnterior.Guion("LiberadorServicioQueNoExiste", "HKCU:", clave, Path.Combine(c.Raiz, "ArchivosDePrograma")));
-
-            Assert.AreEqual(2, codigo, salida);
-            Assert.IsTrue(AclTexto(real).Contains(SidDelServicio), "no se cambian permisos a través de un junction");
-            Assert.IsNotNull(Microsoft.Win32.Registry.CurrentUser.OpenSubKey(clave));
-        }
-        finally
-        {
-            Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(clave, throwOnMissingSubKey: false);
-        }
-    }
-
-    [TestMethod]
-    public void SinElevarSeQuitaLaReglaExactaYNoSeTocanEnlacesNiOtrasReglas()
-    {
-        using var c = new CarpetaDePrueba();
-        var clave = @"Software\LiberadorPrueba-" + Guid.NewGuid().ToString("N");
-        var propia = Directory.CreateDirectory(Path.Combine(c.Raiz, "propia")).FullName;
-        var otra = Directory.CreateDirectory(Path.Combine(c.Raiz, "otra")).FullName;
-        var real = Directory.CreateDirectory(Path.Combine(c.Raiz, "real")).FullName;
-        var enlace = Path.Combine(c.Raiz, "enlace");
-        PruebasSeguridad.CrearJunction(enlace, real);
-        DarPermiso(propia, System.Security.AccessControl.FileSystemRights.Modify);
-        DarPermiso(otra, System.Security.AccessControl.FileSystemRights.ReadAndExecute);
-        DarPermiso(real, System.Security.AccessControl.FileSystemRights.Modify);
-        using (ClaveDePrueba(clave, propia, otra, enlace)) { }
-        try
-        {
-            ServicioAnterior.QuitarPermisosSinElevar(Microsoft.Win32.Registry.CurrentUser, clave, soloSiNoEsAdmin: false);
-
-            Assert.IsFalse(AclTexto(propia).Contains(SidDelServicio), "la regla exacta se quita sin elevar");
-            Assert.IsTrue(AclTexto(otra).Contains(SidDelServicio), "otra regla de la misma cuenta no se toca");
-            Assert.IsTrue(AclTexto(real).Contains(SidDelServicio), "lo que hay detrás de un junction no se toca");
-            Assert.IsNotNull(Microsoft.Win32.Registry.CurrentUser.OpenSubKey(clave), "la clave la borra el guion elevado, no esto");
-        }
-        finally
-        {
-            Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(clave, throwOnMissingSubKey: false);
-        }
-    }
-
-    [TestMethod]
-    public void ElGuionAbreLaCarpetaSinSeguirEnlacesAntesDeCambiarPermisos()
-    {
-        var guion = ServicioAnterior.Guion("LiberadorOneDrive", "HKLM:", AppPaths.ClaveRegistroAnterior, AppPaths.CarpetaProgramasAnterior);
-        var abrir = guion.IndexOf("$h = AbrirSinSeguirEnlaces $c", StringComparison.Ordinal);
-        Assert.IsTrue(abrir > 0);
-        Assert.IsTrue(abrir < guion.IndexOf("if (ConEnlaceArriba $c)", abrir, StringComparison.Ordinal), "primero se abre la carpeta y después se comprueba");
-        Assert.IsTrue(abrir < guion.IndexOf("$d.SetAccessControl($acl)", StringComparison.Ordinal));
-        StringAssert.Contains(guion, "0x02200000"); // BACKUP_SEMANTICS | OPEN_REPARSE_POINT
     }
 
     [TestMethod]

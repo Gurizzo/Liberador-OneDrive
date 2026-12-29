@@ -57,6 +57,7 @@ public partial class MainWindow : Window
         Loaded += async (_, _) =>
         {
             ConfirmarCarpetaAnterior();
+            await Task.Run(ReintentarPermisosDelServicioAnterior);
             await BuscarVersionNuevaAsync();
         };
     }
@@ -109,6 +110,20 @@ public partial class MainWindow : Window
         {
             Log.Warn("No se pudo copiar la configuración anterior: " + ex.Message);
             return "No se pudo copiar la configuración de la versión anterior: " + ex.Message;
+        }
+    }
+
+    /// <summary>Si una migración anterior dejó permisos del servicio sin quitar y el servicio ya no está, los quita (sin elevar).</summary>
+    private static void ReintentarPermisosDelServicioAnterior()
+    {
+        try
+        {
+            if (DemoMode.Enabled || ServicioAnterior.PermisosPendientesDeQuitar().Count == 0 || ServicioAnterior.HayServicioActivo()) return;
+            ServicioAnterior.QuitarPermisosPendientes();
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("No se pudieron reintentar los permisos pendientes: " + ex.Message);
         }
     }
 
@@ -441,11 +456,10 @@ public partial class MainWindow : Window
             if (anterior)
             {
                 // Primero se quita el servicio y recién después se instala la tarea: no tienen que mover los dos a la vez.
-                var codigo = await Task.Run(() =>
-                {
-                    ServicioAnterior.QuitarPermisosSinElevar(Microsoft.Win32.Registry.LocalMachine, AppPaths.ClaveRegistroAnterior);
-                    return ServicioAnterior.Quitar();
-                });
+                // Orden: se guarda la lista de permisos, el guion elevado quita servicio, copia y clave, y solo si salió bien los
+                // permisos se quitan sin elevar. Si se cancela el aviso de Windows no se cambia ningún permiso.
+                var (codigo, permisosSinQuitar) = await Task.Run(() => ServicioAnterior.Limpiar(
+                    ServicioAnterior.Quitar, ServicioAnterior.HayServicioActivo, Microsoft.Win32.Registry.LocalMachine, AppPaths.ClaveRegistroAnterior));
                 var restos = ServicioAnterior.Restos();
                 Log.Info($"Migración: el guion terminó con código {codigo}. Queda: {(restos.Count == 0 ? "nada" : string.Join("; ", restos))}.");
                 switch (codigo)
@@ -473,6 +487,8 @@ public partial class MainWindow : Window
                     MigracionDeDatos.CopiarTotales(AppPaths.CarpetaDatosAnterior, AppPaths.DataDir);
                 if (codigo == ServicioAnterior.QuedaAlgo)
                     aviso = "El servicio anterior se quitó, pero quedó algo sin borrar (se puede reintentar con «Migrar a la tarea»): " + string.Join("; ", restos) + ".";
+                else if (permisosSinQuitar.Count > 0)
+                    aviso = $"El servicio anterior se quitó, pero no se pudo quitar su permiso en {permisosSinQuitar.Count} carpeta(s); se reintenta al abrir la app (sin permisos de administrador). Mirá la actividad.";
             }
             await Task.Run(() =>
             {

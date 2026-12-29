@@ -75,11 +75,9 @@ public static class ServicioAnterior
             if (Directory.Exists(Path.Combine(AppPaths.CarpetaProgramasAnterior, "servicio")))
                 restos.Add("la copia en " + Path.Combine(AppPaths.CarpetaProgramasAnterior, "servicio"));
             using var clave = Registry.LocalMachine.OpenSubKey(AppPaths.ClaveRegistroAnterior);
-            if (clave is null) return restos;
-            restos.Add("la clave HKLM\\" + AppPaths.ClaveRegistroAnterior);
-            if (clave.GetValue("CarpetasConPermiso") is string[] carpetas && clave.GetValue("CuentaConPermiso") is string sid)
-                foreach (var carpeta in carpetas.Where(Directory.Exists))
-                    if (TienePermisoDelServicio(carpeta, new SecurityIdentifier(sid))) restos.Add("el permiso del servicio en " + carpeta);
+            if (clave is not null) restos.Add("la clave HKLM\\" + AppPaths.ClaveRegistroAnterior);
+            foreach (var carpeta in PermisosPendientesDeQuitar())
+                restos.Add("el permiso del servicio en " + carpeta);
         }
         catch (Exception ex)
         {
@@ -88,11 +86,6 @@ public static class ServicioAnterior
         return restos;
     }
 
-    private static bool TienePermisoDelServicio(string carpeta, SecurityIdentifier sid) =>
-        new DirectoryInfo(carpeta).GetAccessControl(AccessControlSections.Access)
-            .GetAccessRules(true, false, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>()
-            .Any(r => EsLaRegla(r, sid));
-
     private static bool EsLaRegla(FileSystemAccessRule r, SecurityIdentifier sid) =>
         r.IdentityReference.Equals(sid) && r.AccessControlType == AccessControlType.Allow &&
         (int)r.FileSystemRights == PermisoDelServicio &&
@@ -100,34 +93,22 @@ public static class ServicioAnterior
         r.PropagationFlags == PropagationFlags.None;
 
     /// <summary>
-    /// Guion de PowerShell. Sale con <see cref="Listo"/>, <see cref="NoSeQuito"/>, <see cref="QuedaAlgo"/>,
-    /// <see cref="ReiniciadoSinQuitar"/> o <see cref="DetenidoSinQuitar"/>. Solo quita la regla exacta que ponía la
-    /// 1.1.0 (Modificar con herencia), no toca carpetas que sean enlaces o estén dentro de uno, y no borra la clave
-    /// de HKLM si algún permiso no se pudo quitar (para poder reintentar).
+    /// Guion de PowerShell (corre elevado). Solo quita el servicio, su copia en Archivos de programa y su clave de HKLM: no
+    /// cambia permisos de carpetas ni compila código. Sale con <see cref="Listo"/>, <see cref="NoSeQuito"/>,
+    /// <see cref="QuedaAlgo"/>, <see cref="ReiniciadoSinQuitar"/> o <see cref="DetenidoSinQuitar"/>. Los permisos los quita
+    /// después la app, sin elevar (<see cref="QuitarPermisosPendientes"/>), con la lista que guardó antes
+    /// (<see cref="GuardarListaDePermisos"/>).
     /// </summary>
     public static string Guion(string servicio, string raizRegistro, string clave, string carpetaProgramas) => $$"""
         $env:PSModulePath = "$PSHOME\Modules"
         $ErrorActionPreference = 'Stop'
         $sys = [Environment]::SystemDirectory
         $fallos = 0
-        $fallosDePermisos = 0
         function Intentar([scriptblock]$bloque, [string]$que) {
           try { & $bloque } catch { $script:fallos++; Write-Output ("No se pudo " + $que + ": " + $_.Exception.Message) }
         }
-        # OneDrive marca su carpeta raíz como punto de reanálisis, pero no es un enlace: LinkType queda vacío. Un junction o un enlace simbólico sí lo traen.
-        Add-Type -Namespace Liberador -Name Archivos -MemberDefinition '[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)] public static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string nombre, uint acceso, uint compartir, System.IntPtr seguridad, uint creacion, uint banderas, System.IntPtr plantilla);'
-        # Abre la carpeta sin seguir enlaces y sin permitir que la renombren o reemplacen mientras se cambian sus permisos.
-        function AbrirSinSeguirEnlaces([string]$ruta) {
-          $h = [Liberador.Archivos]::CreateFile($ruta, 0x80, 3, [IntPtr]::Zero, 3, 0x02200000, [IntPtr]::Zero)
-          if ($h.IsInvalid) { throw 'no se pudo abrir la carpeta' }
-          return $h
-        }
         function EsEnlace([string]$ruta) {
           [bool](Get-Item -LiteralPath $ruta -Force).LinkType
-        }
-        function ConEnlaceArriba([string]$ruta) {
-          for ($r = $ruta; $r; $r = Split-Path -Parent $r) { if ((Test-Path -LiteralPath $r) -and (EsEnlace $r)) { return $true } }
-          return $false
         }
         function QuitarCarpeta([string]$ruta) {
           if (-not (Test-Path -LiteralPath $ruta)) { return }
@@ -152,72 +133,129 @@ public static class ServicioAnterior
           if (-not $intentoDetener) { exit 1 }
           try { Start-Service -Name '{{servicio}}'; exit 3 } catch { exit 4 }
         }
-        $k = '{{raizRegistro}}\{{clave}}'
-        $p = Get-ItemProperty -Path $k -ErrorAction SilentlyContinue
-        if ($p -and $p.CarpetasConPermiso -and ($p.CuentaConPermiso -match '^S-1-5-(80|21)-[0-9-]+$')) {
-          $sid = New-Object Security.Principal.SecurityIdentifier $p.CuentaConPermiso
-          foreach ($c in $p.CarpetasConPermiso) {
-            $h = $null
-            try {
-              if (-not (Test-Path -LiteralPath $c -PathType Container)) { continue }
-              $h = AbrirSinSeguirEnlaces $c
-              if (ConEnlaceArriba $c) { throw 'es un enlace o está dentro de uno' }
-              $d = Get-Item -LiteralPath $c -Force
-              $acl = $d.GetAccessControl([Security.AccessControl.AccessControlSections]::Access)
-              # Solo la regla exacta que ponía la 1.1.0 (Modify + Synchronize, con herencia): por SID, porque sin el servicio Windows ya no resuelve el nombre.
-              $reglas = @($acl.GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier]) | Where-Object {
-                $_.IdentityReference -eq $sid -and $_.AccessControlType -eq 'Allow' -and [int]$_.FileSystemRights -eq 0x1301BF -and
-                $_.InheritanceFlags -eq 'ContainerInherit, ObjectInherit' -and $_.PropagationFlags -eq 'None' })
-              if ($reglas.Count -eq 0) { continue }
-              foreach ($r in $reglas) { [void]$acl.RemoveAccessRuleSpecific($r) }
-              $d.SetAccessControl($acl)
-            } catch { $fallos++; $fallosDePermisos++; Write-Output ('No se pudo quitar el permiso en ' + $c + ': ' + $_.Exception.Message) }
-            finally { if ($h) { $h.Dispose() } }
-          }
-        }
         Intentar { QuitarCarpeta '{{carpetaProgramas}}\servicio' } 'borrar la copia del servicio'
         Intentar { if ((Test-Path -LiteralPath '{{carpetaProgramas}}') -and -not (Get-ChildItem -LiteralPath '{{carpetaProgramas}}' -Force)) { [IO.Directory]::Delete('{{carpetaProgramas}}') } } 'borrar la carpeta de Archivos de programa'
-        if ($fallosDePermisos -eq 0) { Intentar { if (Test-Path -Path $k) { Remove-Item -Path $k -Recurse -Force } } 'borrar la clave del registro' }
+        Intentar { $k = '{{raizRegistro}}\{{clave}}'; if (Test-Path -Path $k) { Remove-Item -Path $k -Recurse -Force } } 'borrar la clave del registro'
         if ($fallos -gt 0) { exit 2 } else { exit 0 }
         """;
 
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    private static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string nombre, uint acceso, uint compartir, IntPtr seguridad, uint creacion, uint banderas, IntPtr plantilla);
+
+    private static string ArchivoDePermisosPendientes => Path.Combine(AppPaths.DataDir, "permisos-pendientes.json");
+
+    private sealed class PermisosPendientes
+    {
+        public string Cuenta { get; set; } = "";
+        public List<string> Carpetas { get; set; } = [];
+    }
+
     /// <summary>
-    /// Quita la regla de «Modificar» del servicio con los permisos del propio usuario (dueño de sus carpetas), sin
-    /// elevar: así el guion elevado solo toca lo que el usuario no pudo. No hace nada si el proceso es de administrador
-    /// (<paramref name="soloSiNoEsAdmin"/>) ni en carpetas que sean enlaces o estén dentro de uno. Los errores se ignoran:
-    /// lo que quede lo reintenta el guion.
+    /// Paso 1 de la limpieza: guarda en los datos del usuario las carpetas con el permiso del servicio y la cuenta (leídas de
+    /// HKLM), para poder quitarlo después y reintentarlo si algo falla. No cambia ningún permiso.
     /// </summary>
-    public static void QuitarPermisosSinElevar(RegistryKey raiz, string clave, bool soloSiNoEsAdmin = true)
+    public static void GuardarListaDePermisos(RegistryKey raiz, string clave)
+    {
+        using var k = raiz.OpenSubKey(clave);
+        if (k?.GetValue("CarpetasConPermiso") is not string[] carpetas || k.GetValue("CuentaConPermiso") is not string cuenta) return;
+        var lista = new PermisosPendientes { Cuenta = cuenta, Carpetas = carpetas.ToList() };
+        // Si ya había una lista pendiente (un intento anterior) se suman, para no perder carpetas.
+        var previa = LeerPendientes();
+        if (previa is not null && previa.Cuenta == cuenta) lista.Carpetas = lista.Carpetas.Union(previa.Carpetas, StringComparer.OrdinalIgnoreCase).ToList();
+        EscribirPendientes(lista);
+    }
+
+    private static void EscribirPendientes(PermisosPendientes lista)
+    {
+        Directory.CreateDirectory(AppPaths.DataDir);
+        var tmp = ArchivoDePermisosPendientes + ".tmp";
+        File.WriteAllText(tmp, System.Text.Json.JsonSerializer.Serialize(lista), new UTF8Encoding(false));
+        File.Move(tmp, ArchivoDePermisosPendientes, overwrite: true);
+    }
+
+    /// <summary>La lista guardada son datos no confiables (están en una carpeta del usuario): se valida todo y no se usa nada dudoso.</summary>
+    private static PermisosPendientes? LeerPendientes()
     {
         try
         {
-            if (soloSiNoEsAdmin && new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator)) return;
-            using var k = raiz.OpenSubKey(clave);
-            if (k?.GetValue("CarpetasConPermiso") is not string[] carpetas || k.GetValue("CuentaConPermiso") is not string cuenta) return;
-            if (!System.Text.RegularExpressions.Regex.IsMatch(cuenta, @"^S-1-5-(80|21)-[0-9-]+$")) return;
-            var sid = new SecurityIdentifier(cuenta);
-            foreach (var carpeta in carpetas)
+            if (!File.Exists(ArchivoDePermisosPendientes) || Enlaces.TieneEnlace(ArchivoDePermisosPendientes)) return null;
+            var lista = System.Text.Json.JsonSerializer.Deserialize<PermisosPendientes>(File.ReadAllText(ArchivoDePermisosPendientes, Encoding.UTF8));
+            if (lista is null || !System.Text.RegularExpressions.Regex.IsMatch(lista.Cuenta, @"^S-1-5-(80|21)-[0-9-]+$")) return null;
+            lista.Carpetas = lista.Carpetas.Where(c => !string.IsNullOrWhiteSpace(c) && RutasProtegidas.FormaValida(c) && !RutasProtegidas.EsProtegida(c)).ToList();
+            return lista;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Carpetas de la lista guardada que todavía hay que revisar (para avisar y reintentar).</summary>
+    public static List<string> PermisosPendientesDeQuitar() => LeerPendientes()?.Carpetas.ToList() ?? [];
+
+    /// <summary>
+    /// Paso 3: quita la regla exacta del servicio con los permisos de la propia persona (sin elevar), solo si el servicio ya
+    /// no está activo. Cada carpeta se abre sin seguir enlaces y sin dejar que la renombren mientras se cambia su lista de
+    /// permisos; las que sean enlaces o estén dentro de uno se rechazan. Devuelve las carpetas donde no se pudo (la lista
+    /// guardada se conserva con ellas para reintentar; si no queda ninguna, se borra). Con la app elevada no toca nada.
+    /// </summary>
+    public static List<string> QuitarPermisosPendientes(bool soloSiNoEsAdmin = true)
+    {
+        var lista = LeerPendientes();
+        if (lista is null) return [];
+        if (soloSiNoEsAdmin && new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
+        {
+            Log.Info("La app corre elevada: los permisos del servicio anterior se quitan al abrirla normal.");
+            return lista.Carpetas;
+        }
+        var sid = new SecurityIdentifier(lista.Cuenta);
+        var sinQuitar = new List<string>();
+        foreach (var carpeta in lista.Carpetas)
+        {
+            try
             {
-                try
-                {
-                    if (!Directory.Exists(carpeta) || Enlaces.TieneEnlace(carpeta)) continue;
-                    var info = new DirectoryInfo(carpeta);
-                    var acl = info.GetAccessControl(AccessControlSections.Access);
-                    var reglas = acl.GetAccessRules(true, false, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>().Where(r => EsLaRegla(r, sid)).ToList();
-                    if (reglas.Count == 0) continue;
-                    foreach (var r in reglas) acl.RemoveAccessRuleSpecific(r);
-                    info.SetAccessControl(acl);
-                }
-                catch (Exception ex)
-                {
-                    Log.Info($"No se quitó sin elevar el permiso en una carpeta (lo intenta el guion): {ex.Message}");
-                }
+                if (!Directory.Exists(carpeta)) continue;
+                // FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT; sin compartir DELETE: no la pueden renombrar ni reemplazar.
+                using var manija = CreateFile(carpeta, 0x80, 3, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
+                if (manija.IsInvalid) throw new IOException("no se pudo abrir la carpeta (error " + System.Runtime.InteropServices.Marshal.GetLastWin32Error() + ")");
+                if (Enlaces.TieneEnlace(carpeta)) throw new IOException("es un enlace o está dentro de uno");
+                var info = new DirectoryInfo(carpeta);
+                var acl = info.GetAccessControl(AccessControlSections.Access);
+                var reglas = acl.GetAccessRules(true, false, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>().Where(r => EsLaRegla(r, sid)).ToList();
+                if (reglas.Count == 0) continue;
+                foreach (var r in reglas) acl.RemoveAccessRuleSpecific(r);
+                info.SetAccessControl(acl);
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"No se pudo quitar el permiso del servicio anterior en «{carpeta}»: {ex.Message}");
+                sinQuitar.Add(carpeta);
             }
         }
-        catch (Exception ex)
+        try
         {
-            Log.Info("No se pudieron quitar permisos sin elevar: " + ex.Message);
+            if (sinQuitar.Count == 0) File.Delete(ArchivoDePermisosPendientes);
+            else EscribirPendientes(new PermisosPendientes { Cuenta = lista.Cuenta, Carpetas = sinQuitar });
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Warn("No se pudo actualizar la lista de permisos pendientes: " + ex.Message);
+        }
+        return sinQuitar;
+    }
+
+    /// <summary>
+    /// Limpieza completa, en este orden: 1) guardar la lista de permisos; 2) el guion elevado quita servicio, copia y clave;
+    /// 3) solo con resultado 0 o 2 y el servicio ya ausente, quitar los permisos sin elevar. Si la persona cancela el aviso de
+    /// Windows (o el servicio sigue) no se cambia ningún permiso. Devuelve el código del guion y las carpetas donde el
+    /// permiso no se pudo quitar (no impiden instalar la tarea).
+    /// </summary>
+    public static (int Codigo, List<string> PermisosSinQuitar) Limpiar(Func<int> quitarServicio, Func<bool> servicioActivo, RegistryKey raiz, string clave)
+    {
+        GuardarListaDePermisos(raiz, clave);
+        var codigo = quitarServicio();
+        var sinQuitar = codigo is Listo or QuedaAlgo && !servicioActivo() ? QuitarPermisosPendientes() : PermisosPendientesDeQuitar();
+        return (codigo, sinQuitar);
     }
 
     /// <summary>Corre el guion con permisos de administrador (Windows pregunta). Devuelve su código de salida.</summary>
