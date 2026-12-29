@@ -15,11 +15,17 @@ public static class DemoMode
 
     private static readonly string[] Games = ["Neon Drift", "Skyforge Arena", "Pixel Rally", "Starfall Odyssey"];
 
-    public static void Start(string? root)
+    /// <summary>Prepara la demo. Devuelve el motivo si no se puede usar la carpeta (no se borra ni escribe nada ajeno), o null.</summary>
+    public static string? Start(string? root)
     {
+        string? error;
+        if (root is null)
+        {
+            root = CarpetaDeDemo.ElegirPorDefecto(Path.GetTempPath(), out error);
+            if (root is null) return error;
+        }
+        else if ((error = CarpetaDeDemo.Preparar(root)) is not null) return error;
         Enabled = true;
-        root ??= Path.Combine(Path.GetTempPath(), "LiberadorOneDrive-demo");
-        if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
 
         var oneDrive = Path.Combine(root, "OneDrive");
         var videos = Directory.CreateDirectory(Path.Combine(oneDrive, "Vídeos", "Xbox Game DVR")).FullName;
@@ -40,6 +46,7 @@ public static class DemoMode
             Destination = Path.Combine(root, "Xbox multimedia"),
         });
         Log.Info("Modo demostración: carpetas de ejemplo creadas. La tarea programada se simula.");
+        return null;
     }
 
     /// <summary>Simula lo que la tarea escribiría en status.json tras un ciclo.</summary>

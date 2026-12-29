@@ -16,7 +16,12 @@ public partial class App : Application
         if (demoIndex >= 0)
         {
             var folder = demoIndex + 1 < e.Args.Length && !e.Args[demoIndex + 1].StartsWith("--") ? e.Args[demoIndex + 1] : null;
-            DemoMode.Start(folder);
+            if (DemoMode.Start(folder) is { } motivo)
+            {
+                MessageBox.Show(motivo, "Liberador OneDrive · modo demo", MessageBoxButton.OK, MessageBoxImage.Warning);
+                Shutdown(1);
+                return;
+            }
         }
 
         base.OnStartup(e);
