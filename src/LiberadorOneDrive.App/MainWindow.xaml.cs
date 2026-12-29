@@ -32,7 +32,7 @@ public partial class MainWindow : Window
         // Instalación de la 1.0.0/1.1.0: se copia (sin borrar nada) la configuración y los totales a la carpeta del
         // usuario, para que la ventana muestre lo que ya tenías.
         var avisoDeCopia = CopiarConfiguracionAnterior(confirmado: false);
-        LoadIntoUi(SettingsStore.Load());
+        LoadIntoUi(CargarConAviso());
         _loading = false;
         SetDirty(false);
         UpdatePreview();
@@ -42,6 +42,8 @@ public partial class MainWindow : Window
             Title += " · Modo demo";
             ShowFooter("Modo demostración: archivos de ejemplo y tarea simulada. No se toca nada real.");
         }
+        else if (_errorDeLectura is not null)
+            ShowFooter(AvisoDeLecturaFallida(), warn: true);
         else if (avisoDeCopia is not null)
             ShowFooter(avisoDeCopia, warn: true);
         else
@@ -85,7 +87,7 @@ public partial class MainWindow : Window
                 MessageBoxResult.No) != MessageBoxResult.Yes) return;
         _carpetaAnteriorConfirmada = true;
         ShowFooter(CopiarConfiguracionAnterior(confirmado: true) ?? "Se copió lo de la instalación anterior.", warn: true);
-        LoadIntoUi(SettingsStore.Load());
+        LoadIntoUi(CargarConAviso());
         SetDirty(false);
     }
 
@@ -221,10 +223,33 @@ public partial class MainWindow : Window
         return null;
     }
 
+    /// <summary>Si hay un error de lectura de la configuración existente, la ventana muestra valores por defecto: guardar los sobrescribiría.</summary>
+    private string? _errorDeLectura;
+
+    private Settings CargarConAviso()
+    {
+        var (configuracion, error) = SettingsStore.Leer();
+        _errorDeLectura = error;
+        return configuracion ?? new Settings();
+    }
+
+    private string AvisoDeLecturaFallida() =>
+        $"No se pudo leer la configuración guardada ({_errorDeLectura}). Se muestran valores por defecto: si guardas, la configuración guardada se sobrescribe.";
+
     private bool TrySave(out Settings? saved)
     {
         saved = ReadValidated();
         if (saved is null) return false;
+        if (_errorDeLectura is not null)
+        {
+            if (MessageBox.Show(this, AvisoDeLecturaFallida() + "\n\n¿Sobrescribirla con lo que ves en pantalla?",
+                    "Configuración ilegible", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+            {
+                saved = null;
+                return false;
+            }
+            _errorDeLectura = null;
+        }
         try
         {
             SettingsStore.Save(saved);
