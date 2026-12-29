@@ -29,13 +29,27 @@ public static class Program
                 nombre >= 0 && nombre + 1 < args.Length ? args[nombre + 1] : null);
         }
 
-        return AbrirVentana();
+        return AbrirVentana(args);
     }
 
     // Aparte y sin inlining: así el JIT no carga WPF cuando el programa corre como tarea.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static int AbrirVentana()
+    private static int AbrirVentana(string[] args)
     {
+        // --demo [carpeta]: modo demostración aislado (sin tarea real ni configuración real). Se resuelve acá, antes de crear
+        // la aplicación: si se rechaza la carpeta se sale sin construir la ventana (que podría tocar la configuración real).
+        var demo = Array.FindIndex(args, a => a.Equals("--demo", StringComparison.OrdinalIgnoreCase));
+        if (demo >= 0)
+        {
+            Log.Source = "app";
+            var carpeta = demo + 1 < args.Length && !args[demo + 1].StartsWith("--") ? args[demo + 1] : null;
+            if (DemoMode.Start(carpeta) is { } motivo)
+            {
+                System.Windows.MessageBox.Show(motivo, "Liberador OneDrive · modo demo", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
+                return 1;
+            }
+        }
+
         var app = new App();
         app.InitializeComponent();
         return app.Run();
@@ -77,8 +91,9 @@ public static class Program
             }
             var corria = estado == EstadoDeLaTarea.Corriendo;
             if (orden == "iniciar") TareaProgramada.Iniciar(nombre);
-            else if (orden == "detener") { TareaProgramada.Detener(nombre); EsperarQueTermineElPrograma(); }
+            else if (orden == "detener") TareaProgramada.Detener(nombre);
             else TareaProgramada.Quitar(nombre);
+            if (orden != "iniciar") EsperarQueTermineElPrograma();
             Log.Info($"Instalador: orden «{orden}» cumplida.");
             return orden == "detener" && corria ? 10 : 0;
         }

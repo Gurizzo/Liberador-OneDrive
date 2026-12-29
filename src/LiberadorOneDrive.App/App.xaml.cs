@@ -11,19 +11,7 @@ public partial class App : Application
         Log.Source = "app";
         DispatcherUnhandledException += OnUnhandled;
 
-        // --demo [carpeta]: modo demostración aislado (sin tarea real ni configuración real).
-        var demoIndex = Array.FindIndex(e.Args, a => a.Equals("--demo", StringComparison.OrdinalIgnoreCase));
-        if (demoIndex >= 0)
-        {
-            var folder = demoIndex + 1 < e.Args.Length && !e.Args[demoIndex + 1].StartsWith("--") ? e.Args[demoIndex + 1] : null;
-            if (DemoMode.Start(folder) is { } motivo)
-            {
-                MessageBox.Show(motivo, "Liberador OneDrive · modo demo", MessageBoxButton.OK, MessageBoxImage.Warning);
-                Shutdown(1);
-                return;
-            }
-        }
-
+        // El modo demo (--demo) lo resuelve Program.Main antes de crear la aplicación.
         base.OnStartup(e);
     }
 
